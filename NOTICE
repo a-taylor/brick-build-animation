@@ -1,0 +1,16 @@
+This repository's own code and documentation are under the MIT License (see LICENSE).
+
+Part geometry
+-------------
+The files in plugins/bricks/skills/build-animation/assets/ldraw/, and the part geometry that the
+checker packs into every generated page, come from the LDraw Parts Library (https://www.ldraw.org).
+They are licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/). Each file keeps its original author lines.
+Generated pages show the credit "Part geometry: LDraw Parts Library, CC BY 4.0"; keep it.
+
+assets/part-usage.json and references/real-sets.md summarise official set models from LDraw's
+Official Model Repository (https://library.ldraw.org/omr), also CC BY 4.0.
+
+Trademarks
+----------
+LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.

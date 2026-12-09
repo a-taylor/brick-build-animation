@@ -1,0 +1,1389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City Car</title>
+<style>
+  :root {
+    --bg-1: #f4f6f9;
+    --bg-2: #dfe5ec;
+    --panel: rgba(255,255,255,0.82);
+    --ink: #1d2430;
+    --muted: #5d6878;
+    --accent: #c91a09;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 35%, var(--bg-1), var(--bg-2));
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink);
+  }
+  canvas { display: block; }
+  .hud {
+    position: fixed; left: 16px; top: 16px;
+    background: var(--panel); backdrop-filter: blur(8px);
+    padding: 10px 14px; border-radius: 10px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+  }
+  .hud h1 { margin: 0; font-size: 15px; font-weight: 650; }
+  .hud .count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    width: min(640px, calc(100% - 32px));
+    display: flex; gap: 10px; align-items: center;
+    background: var(--panel); backdrop-filter: blur(8px);
+    padding: 8px 12px; border-radius: 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+  }
+  .bar button, .bar select {
+    font: inherit; font-size: 13px; border: 0; border-radius: 8px;
+    background: #fff; color: var(--ink); padding: 6px 10px; cursor: pointer;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.08) inset;
+  }
+  .bar button:hover { background: #f0f2f5; }
+  .bar input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
+  .credit {
+    position: fixed; right: 12px; top: 12px; font-size: 11px; color: var(--muted);
+  }
+  .credit a { color: inherit; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div class="hud">
+  <h1>City Car</h1>
+  <div class="count" id="count">Loading parts…</div>
+</div>
+<div class="bar">
+  <button id="play" title="Play / pause (space)">Pause</button>
+  <button id="restart" title="Restart (R)">Restart</button>
+  <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Timeline">
+  <select id="speed" aria-label="Speed">
+    <option value="0.5">0.5×</option>
+    <option value="1" selected>1×</option>
+    <option value="2">2×</option>
+    <option value="4">4×</option>
+  </select>
+  <button id="spin" title="Toggle turntable spin">Stop spin</button>
+</div>
+<div class="credit">Part geometry: <a href="https://www.ldraw.org" target="_blank" rel="noopener">LDraw Parts Library</a>, CC BY 4.0</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LDrawLoader } from 'three/addons/loaders/LDrawLoader.js';
+
+// Units: 1 = one stud pitch (8mm). Heights are counted in plates (3.2mm = 0.4 units).
+// A brick is 3 plates tall. Every part is drawn from its official LDraw geometry, which
+// scripts/check-model.mjs packs into the <script id="ldraw-parts"> block at the end of this page.
+const PLATE = 0.4;
+const BRICK = 3;            // plates per brick
+
+const COLORS = {
+  white:  { hex: '#F2F3F2' },
+  red:    { hex: '#C91A09' },
+  darkred:{ hex: '#720E0F' },
+  yellow: { hex: '#F2CD37' },
+  blue:   { hex: '#0055BF' },
+  brown:  { hex: '#582A12' },
+  tan:    { hex: '#E4CD9E' },
+  green:  { hex: '#237841' },
+  brightgreen:  { hex: '#4B9F4A' },
+  lime:   { hex: '#A5CA18' },          // LDraw 27
+  grass:  { hex: '#4B9F4A' },
+  dkgray: { hex: '#6C6E68' },
+  ltgray: { hex: '#A0A5A9' },
+  black:  { hex: '#1B1B1B' },
+  orange: { hex: '#FE8A18' },
+  lavender:   { hex: '#CDA4DE' },          // pastels for painted houses (LDraw 31, 118, 17, 212)
+  aqua:       { hex: '#9CD6CC' },
+  lightaqua:  { hex: '#D3F2EA' },          // LDraw 323
+  lightgreen: { hex: '#ADD9A8' },
+  brightlightblue: { hex: '#9DC3F7' },
+  nougat:     { hex: '#BB805A' },          // LDraw 92: ginger fur, skin
+  darkorange: { hex: '#91501C' },          // LDraw 484
+  pink:       { hex: '#F6A9BB' },          // LDraw 13
+  glass:  { hex: '#AEEFEC', transparent: true },
+  transred:    { hex: '#E0301E', transparent: true },
+  transyellow: { hex: '#F5CD2F', transparent: true },
+  transblue:   { hex: '#0020A0', transparent: true },
+  transclear:  { hex: '#FCFCFC', transparent: true, opacity: 0.32 },   // lenses and lights: the stud behind still shows
+};
+
+// Keep specular low: glossy clearcoat + bright env reflections washed the model out
+// at grazing angles (round 1 feedback).
+const materials = {};
+function makeMaterial(hex, transparent, opacity = 0.45) {
+  return new THREE.MeshPhysicalMaterial({
+    color: hex, roughness: transparent ? 0.1 : 0.42, metalness: 0, envMapIntensity: 0.45,
+    transparent: !!transparent, opacity: transparent ? opacity : 1,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,   // edge lines draw on top, not through
+  });
+}
+function getMaterial(name) {
+  if (!materials[name]) materials[name] = makeMaterial(COLORS[name].hex, COLORS[name].transparent, COLORS[name].opacity);
+  return materials[name];
+}
+// Joins between parts. LDraw draws every part at its exact size, so neighbours touch with no gap and a
+// run of tiles reads as one slab. Each part is drawn SEAM smaller on every axis (about its own centre,
+// so each face moves in by half of it), leaving the hairline a real joint shows. EDGE_LINES also draws
+// the parts' LDraw edge lines, as in LEGO's digital instructions. Both are drawing only; the checker
+// uses the true sizes. brickScene.setSeam(ldu) and setEdges(on) change them live.
+let SEAM = 0.5 / 20;                 // 0.5 LDU
+let EDGE_LINES = false;
+const edgeMaterials = {};
+function edgeMaterial(name, hex) {
+  if (!edgeMaterials[name]) {
+    const c = new THREE.Color(hex), dark = c.r * 0.3 + c.g * 0.59 + c.b * 0.11 < 0.15;
+    if (dark) c.lerp(new THREE.Color('#ffffff'), 0.3); else c.multiplyScalar(0.55);
+    edgeMaterials[name] = new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.7 });
+  }
+  return edgeMaterials[name];
+}
+// The dark inside of a seam: each part is drawn again at full size, back faces only, in a dark shade
+// of its colour. From outside it hides behind the part; in a seam it is what you see, so joints read
+// dark whatever the lighting. (A screen-space AO pass, GTAOPass, was tried instead: it can't resolve a
+// gap one pixel wide, and it cut the frame rate from about 50 to 12 fps on a 221-part model.)
+const shellMaterials = {};
+function shellMaterial(hex) {
+  if (!shellMaterials[hex]) shellMaterials[hex] = new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(0.3), side: THREE.BackSide });
+  return shellMaterials[hex];
+}
+// Colours a part's LDraw file fixes itself (printed or multi-colour parts).
+function fixedMaterial(s) {
+  const key = `fixed:${s.hex}:${s.transparent}`;
+  if (!materials[key]) materials[key] = makeMaterial(s.hex, s.transparent);
+  return materials[key];
+}
+
+// ═════ CHECKABLE:START ═════ (plain JS only below, no THREE: scripts/check-model.mjs runs this section)
+// ───────────────────────── Real-parts catalog ─────────────────────────
+// kind → size → official LDraw part number. Sizes are "short x long" for bricks/plates/tiles, and
+// "width x run" for slopes, ridges, curves and windscreens (run = the direction it descends or faces).
+const CATALOG = {
+  brick: { '1x1': '3005', '1x2': '3004', '1x3': '3622', '1x4': '3010', '1x6': '3009', '1x8': '3008',
+           '1x10': '6111', '1x12': '6112', '1x16': '2465', '2x2': '3003', '2x3': '3002', '2x4': '3001',
+           '2x6': '2456', '2x8': '3007', '2x10': '3006', '4x6': '2356', '4x12': '4202' },
+  plate: { '1x1': '3024', '1x2': '3023b', '1x3': '3623', '1x4': '3710', '1x6': '3666', '1x8': '3460',
+           '1x10': '4477', '1x12': '60479', '2x2': '3022', '2x3': '3021', '2x4': '3020', '2x6': '3795',
+           '2x8': '3034', '2x10': '3832', '2x12': '2445', '2x16': '4282', '3x3': '11212', '4x4': '3031',
+           '4x6': '3032', '4x8': '3035', '4x10': '3030', '4x12': '3029', '6x6': '3958', '6x8': '3036',
+           '6x10': '3033', '6x12': '3028', '6x14': '3456', '6x16': '3027', '6x24': '3026', '8x8': '41539',
+           '8x16': '92438' },
+  tile:  { '1x1': '3070b', '1x2': '3069b', '1x3': '63864', '1x4': '2431', '1x6': '6636', '1x8': '4162',
+           '2x2': '3068b', '2x3': '26603', '2x4': '87079', '2x6': '69729', '6x6': '10202' },   // no studs
+  slope: { '1x2': '3040b', '2x2': '3039', '3x2': '3038', '4x2': '3037' },        // 45°, studs on the back row
+  ridge: { '1x2': '3044b', '2x2': '3043', '3x2': '3042', '4x2': '3041' },        // 45° double, no studs
+  invslope: { '1x2': '3665a', '2x2': '3660a' },   // 45° inverted: the underside of its thin end is cut away
+  outercorner: { '2x2': '3045' },   // 45° corner, sloping down on two sides; 1 stud (cornerSlope)
+  innercorner: { '2x2': '3046' },   // 45° inside corner: 3 studs in an L, one corner sloping down (cornerSlope)
+  // Small detail parts, each among the 60 most used in the 144 mined sets:
+  roundplate: { '1x1': '6141', '2x2': '4032a' },   // round plates: lights, flowers, studs to build on, bases
+  roundbrick: { '1x1': '3062b', '2x2': '3941' },    // round bricks: posts, lamps, chimneys, columns, trunks
+  roundtile: { '1x1': '98138', '2x2': '14769' },
+  fence: { '1x4': '30055' },             // spindled fence 1x4x2: railings (Pet Shop 10218); 2 studs on top    // round tiles: 2x2 has a round stud below, so it can sit on one stud
+  dish: { '2x2': '4740' },               // 2x2 dish, dome down, 1 stud on top: lamp shades, hubcaps, tables; sits on one stud
+  jumper: { '1x2': '3794a' },            // 1x2 plate with 1 stud in the middle: puts what's on it half a stud off the grid
+  // Bars and hinges (the checker judges bar, clip and hinge joints from the geometry):
+  antenna: { '1x1': '3957a' },           // a bar 4 bricks tall with a rounded top, on one stud: lamp posts, masts
+  hingearm: { '1x1': '30552' },          // locking hinge arm, single finger; its axle hole takes a bar's end (lampHead)
+  hingedual: { '1x2': '44302a' },        // 1x2 locking hinge plate, two fingers on its end (dir = the end); hinged()
+  hingesingle: { '1x2': '44301a' },      // 1x2 locking hinge plate, one finger on its end; mates with hingedual (24 mined sets)
+  bar: { '1x1': '30374' },               // bar 4L (4 studs = 10 plates): in clips and hollow studs, via clipOn()
+  vclip: { '1x1': '4085c' },             // 1x1 plate with a clip on its dir side, holding a vertical bar
+  hclip: { '1x1': '6019' },              // 1x1 plate with a clip on its dir side, holding a bar across that side
+  cliptile: { '1x1': '2555' },           // 1x1 tile with a clip on top; the bar lies along dir's axis
+  cornerplate: { '2x2': '2420' },        // 2x2 L-shaped plate, 3 studs
+  cheese: { '1x1': '54200', '2x1': '85984' },   // 31° slopes 2 plates tall, no studs: lights, trim, noses
+  grille: { '1x2': '2412b' },            // 1x2 grille tile
+  grillebrick: { '1x2': '2877' },        // 1x2 brick with a grille on one face
+  handleplate: { '1x2': '48336' },       // 1x2 plate with a bar handle sticking out of one side
+  // Studs on the side ("SNOT"): onSide() puts plates, tiles and slopes on them.
+  sidebrick: { '1x4': '30414' },         // 1x4 brick with 4 studs on one face
+  bracket: { '1x2': '44728' },           // 1x2 plate on top, a 2x2 plate hanging down with its studs facing out
+  headlight: { '1x1': '4070' },          // 1x1 brick with a recessed stud on one face; headlight() adds a 6141 lens
+  steering: { '1x2': '3829c01' },        // steering wheel on a 1x2 stand; the wheel itself is always black
+  door: { '1x4': '60596' },              // door frame 1x4x6; door() adds the door 60623 closed in it
+  window: { '1x2': '60592' },            // window frame 1x2x2; windowFrame() adds its glass 60601
+  // Curved slopes, studless. Height follows the run: run 2 → 2 plates, run 3–4 → 3 plates.
+  curve: { '1x2': '11477', '2x2': '15068', '4x2': '88930', '1x3': '50950', '1x4': '61678', '2x3': '24309', '2x4': '93606' },
+  windscreen: { '4x3': '57783' },   // 4 wide, 3 deep, 4 plates tall; 2 studs on the back corners
+  roof: { '4x6': '98281' },         // car roof: wedge 6x4, curved on all sides, 2 plates, 4 studs in the middle
+  baseplate: { '8x16': '3865', '16x16': '3867', '16x32': '3857', '32x32': '3811', '48x48': '4186' },
+  wheelholder: { city: '6157' }, wheel: { city: '6014a+87697' }, mudguard: { city: '50745' },
+  // City car-base kit (cityCarBase), placed exactly as in sets 4200, 4436, 60001 and 60017:
+  carbase: { '4x12': '52036' },        // car base: arches in its first and last 4 rows, a 2x4 well in the middle
+  carbracket: { '2x4': '52038' },      // bracket with front studs: a car's nose or tail
+  dblinvslope: { '1x6': '52501' },     // 6x1 double inverted slope: covers both inner arch ends on one side
+  bumper: { '1x4': '93273' },          // 4x1 double curved slope, used sideways as a bumper
+};
+const curveHeight = run => (run === 2 ? 2 : 3);
+const BOTTOM_ORIGIN = ['11477', '15068', '88930'];   // LDraw origin on the bottom face, not the top
+// Curved slopes are hollow under their thin high end (measured from the LDraw side walls): plates of
+// recess per row, from the low end to the high end. Left open, the recess is a see-through hole.
+const CURVE_RECESS = { '11477': [0, 1], '15068': [0, 1], '88930': [0, 0], '50950': [0, 0, 1], '24309': [0, 0, 1],
+                       '61678': [0, 0, 1, 2], '93606': [0, 0, 1, 2] };
+
+function partSizeKey(p) {
+  if (p.size) return p.size;          // wheels, holders, mudguards and the car-base kit name their size
+  if (['slope', 'invslope', 'ridge', 'curve', 'windscreen', 'cheese'].includes(p.kind)) {
+    const sideways = p.dir === '+x' || p.dir === '-x';
+    return `${sideways ? p.d : p.w}x${sideways ? p.w : p.d}`;
+  }
+  return `${Math.min(p.w, p.d)}x${Math.max(p.w, p.d)}`;
+}
+function validatePart(p) {
+  const list = CATALOG[p.kind];
+  if (!list) return `unknown part kind "${p.kind}"`;
+  if (!list[partSizeKey(p)]) return `no real ${p.kind} ${partSizeKey(p)} in the catalog`;
+  return null;
+}
+
+// ───────────────────────── LDraw placement ─────────────────────────
+// LDraw parts are turned 180° about z on load (LDraw's −y is up), 20 LDU = 1 stud.
+// A part is placed by quarter turns q about +y. Slopes, curves and windscreens natively face −z.
+const DIRQ = { '-z': 0, '-x': 1, '+z': 2, '+x': 3 };
+function rotXZ(x, z, q) {      // same convention as THREE's rotation.y = q·90°
+  const c = [1, 0, -1, 0][q & 3], s = [0, 1, 0, -1][q & 3];
+  return [x * c + z * s, -x * s + z * c];
+}
+function gridPlacement(p) {
+  const id = CATALOG[p.kind][partSizeKey(p)];
+  let q = p.w >= p.d ? 0 : 1, cz = 0, drop = 0;  // bricks, plates, tiles: LDraw puts the long side along x
+  if (p.kind === 'slope' || p.kind === 'invslope') { q = DIRQ[p.dir]; cz = -0.5; }   // origin on the back (full) row
+  else if (p.kind === 'curve') { q = DIRQ[p.dir]; if (BOTTOM_ORIGIN.includes(id)) drop = p.h * PLATE; }
+  else if (['windscreen', 'grillebrick', 'handleplate', 'sidebrick', 'bracket', 'vclip', 'hclip'].includes(p.kind)) q = DIRQ[p.dir];
+  else if (p.kind === 'cliptile') q = DIRQ[p.dir] & 1;
+  else if (p.kind === 'hingedual' || p.kind === 'hingesingle') q = (DIRQ[p.dir] + 3) & 3;   // the finger is on LDraw +x
+  else if (p.kind === 'cheese') { q = DIRQ[p.dir]; drop = p.h * PLATE; }         // origin on its bottom face
+  else if (p.kind === 'ridge') q = p.dir === '+z' ? 0 : 1;
+  else if (p.kind === 'roof') q = p.w === 4 ? 0 : 1;
+  const [ox, oz] = rotXZ(0, cz, q);
+  const top = p.kind === 'baseplate' ? 0 : (p.y + p.h) * PLATE;
+  return [{ id, x: p.x + p.w / 2 - ox, y: top - drop + (p.lift || 0), z: p.z + p.d / 2 - oz, ry: q * Math.PI / 2 }];
+}
+// The way a part moves into place, as an offset from its final position. r is how much of the way is
+// left: 1 at the start, 0 in place. A part going on from above or below moves `lift` straight along a.
+// A part going onto side studs comes down beside the face, SIDE_GAP out, then slides on, as a builder
+// does: so it only needs that gap clear in front of the studs, not `lift`.
+const SIDE_GAP = 1;
+function pathOffset(a, r, lift) {
+  if (Math.abs(a[1]) > 0.5) return a.map(v => v * lift * r);
+  const f = SIDE_GAP / (SIDE_GAP + lift);
+  if (r <= f) return a.map(v => v * SIDE_GAP * r / f);
+  return [a[0] * SIDE_GAP, lift * (r - f) / (1 - f), a[2] * SIDE_GAP];
+}
+// ───────────────────────── Model helpers ─────────────────────────
+// Part: { kind, x, z, w, d, y (plates), h (plates), color, dir?, group }. Array order = build order.
+// Every helper returns the part it added, so you can tweak it, e.g. brick(...).anchor = true.
+// A part drops into place from straight above, or comes down beside the side studs it goes onto and
+// slides on (the checker works this out; see pathOffset). .approach (a unit vector, e.g. [0, 0, -1] = from the front) overrides it.
+// The checker tests that the path is clear of every earlier part.
+const parts = [];
+const vehicles = [];
+let currentVehicle = null;
+const add = p => {
+  if (currentVehicle) {
+    p.vehicle = currentVehicle.name;
+    if (!currentVehicle.parts.length) p.anchor = true;
+    currentVehicle.parts.push(p);
+  }
+  parts.push(p);
+  return p;
+};
+// brick/slope/ridge take a LAYER (1 layer = 3 plates). To start one at any plate height, pass L(plates).
+const L = plates => plates / BRICK;
+const layerY = layer => Math.round(layer * BRICK);
+const brick = (x, z, w, d, layer, color, group) =>
+  add({ kind: 'brick', x, z, w, d, y: layerY(layer), h: BRICK, color, group });
+const plate = (x, z, w, d, yPlates, color, group) =>
+  add({ kind: 'plate', x, z, w, d, y: yPlates, h: 1, color, group });
+// Tile: plate-height, smooth top (no studs): nothing can be attached on top of it.
+const tile = (x, z, w, d, yPlates, color, group) =>
+  add({ kind: 'tile', x, z, w, d, y: yPlates, h: 1, color, group });
+// Spindled fence 1x4x2 (30055), 6 plates tall: railings. w x d is 4 x 1 or 1 x 4.
+const fence = (x, z, w, d, yPlates, color, group) =>
+  add({ kind: 'fence', x, z, w, d, y: yPlates, h: 6, color, group });
+// 45° slope: dir = the direction it descends toward (±x/±z).
+const slope = (x, z, w, d, layer, dir, color, group) =>
+  add({ kind: 'slope', x, z, w, d, y: layerY(layer), h: BRICK, dir, color, group });
+// Inverted slope: dir = the way its thin end points. The thin end's underside is cut away at 45°, so it
+// can overhang something round, like a tyre. Both cells have a stud on top.
+const invslope = (x, z, w, d, layer, dir, color, group) =>
+  add({ kind: 'invslope', x, z, w, d, y: layerY(layer), h: BRICK, dir, color, group });
+// Headlight brick 4070: a 1x1 brick with a recessed stud on the face pointing toward dir. Real sets put a
+// 1x1 round plate (6141) on that stud as the lens (19 of 141 mined sets; the round tile 98138 in 1): lensColor 'transclear' for headlights, 'transred' for
+// tail lights, 'transyellow' for indicators. The lens stands 0.2 stud proud of the face.
+function headlight(x, z, layer, dir, color, lensColor, group) {
+  const p = add({ kind: 'headlight', x, z, w: 1, d: 1, y: layerY(layer), h: BRICK, dir, color, lens: lensColor, group });
+  const q = DIRQ[dir], top = (p.y + p.h) * PLATE;
+  const [fx, fz] = rotXZ(0, -0.7, q);
+  p.ldraw = [{ id: '4070', x: x + 0.5, y: top, z: z + 0.5, ry: q * Math.PI / 2 },
+             { id: '6141', x: x + 0.5 + fx, y: top - 0.5, z: z + 0.5 + fz, ry: q * Math.PI / 2, rx: -Math.PI / 2, color: lensColor }];
+  return p;
+}
+// Steering wheel on a stand (3829c01), placed as in set 4436. The stand's base is a 1x2 plate lying
+// across the car (no studs on top); its column and the black wheel, leaning forward toward the
+// windscreen, reach 4.8 plates above the base. dir = the way the driver faces (the car's front).
+// It goes UNDER the windscreen, with its rim just below the glass (in set 4436 the base is 5 plates
+// below the windscreen's bottom, under its middle row). The checker tests the real shapes.
+function steering(x, z, yPlates, dir, color, group) {
+  const side = dir === '+x' || dir === '-x';
+  const p = add({ kind: 'steering', x, z, w: side ? 1 : 2, d: side ? 2 : 1, y: yPlates, h: 1, dir, color, group });
+  p.ldraw = [{ id: '3829c01', x: x + p.w / 2, y: (yPlates + 1) * PLATE, z: z + p.d / 2, ry: DIRQ[dir] * Math.PI / 2 }];
+  return p;
+}
+// Door: a 1x4x6 frame (60596) with the door (60623) closed in it, 6 bricks tall. The door hangs on the
+// frame's clips, not on studs, so it goes where real sets put it: 32 LDU along the frame from its centre
+// and 5 LDU toward the inside, turned 180° (31009, 31063, 5766, 5771; `mine-omr.mjs fit 60596 60623`).
+// facing = the way the door faces out of the building. The frame sits on studs and has 2 on top.
+function door(x, z, layer, facing, frameColor, doorColor, group) {
+  const side = facing === '+x' || facing === '-x', q = DIRQ[facing];
+  const p = add({ kind: 'door', x, z, w: side ? 1 : 4, d: side ? 4 : 1, y: layerY(layer), h: 6 * BRICK, dir: facing, color: frameColor, door: doorColor, group });
+  const cx = x + p.w / 2, cz = z + p.d / 2, top = (p.y + p.h) * PLATE;
+  const [dx, dz] = rotXZ(-32 / 20, 5 / 20, q);            // LDraw (32, 0, 5) in the page's frame
+  p.ldraw = [{ id: '60596', x: cx, y: top, z: cz, ry: q * Math.PI / 2 },
+             { id: '60623', x: cx + dx, y: top, z: cz + dz, ry: (q + 2) * Math.PI / 2, color: doorColor }];
+  return p;
+}
+// Window: a 1x2x2 frame (60592) with its glass (60601) clipped in, 2 bricks tall. The glass shares the
+// frame's origin in every set that uses it (`mine-omr.mjs fit 60592 60601`) and sits on its outer face.
+// facing = the way the window faces out. Not called window(): that name is the browser's.
+function windowFrame(x, z, layer, facing, frameColor, group, glassColor = 'glass') {
+  const side = facing === '+x' || facing === '-x', q = DIRQ[facing];
+  const p = add({ kind: 'window', x, z, w: side ? 1 : 2, d: side ? 2 : 1, y: layerY(layer), h: 2 * BRICK, dir: facing, color: frameColor, glass: glassColor, group });
+  const cx = x + p.w / 2, cz = z + p.d / 2, top = (p.y + p.h) * PLATE;
+  p.ldraw = [{ id: '60592', x: cx, y: top, z: cz, ry: q * Math.PI / 2 },
+             { id: '60601', x: cx, y: top, z: cz, ry: q * Math.PI / 2, color: glassColor }];
+  return p;
+}
+// ── Walls ──
+// walls(list, { from, to, group, maxBrick }) lays brick walls from plate `from` up to plate `to`, one
+// brick layer at a time across every wall, so the build sweeps round the building. Each wall in `list`:
+//   { x, z, len, along: 'x' | 'z', facing, color, openings, trim, reverse, maxBrick }
+//   - a run of `len` studs from (x, z) along +x or +z, 1 stud thick; `facing` is the way its outside faces.
+//   - openings: { at, kind, w, y, h, frame, door, glass } leave a hole `w` studs from column `at`,
+//     from plate `y` for `h` plates, and place the real part at its first layer:
+//       'door'   a 1x4x6 door frame with its door (w 4, h 18); frame and door are colours
+//       'window' 1x2x2 window frames stacked to fill h (w 2, h 6, 12, 18…); frame and glass are colours
+//       'gap'    just the hole
+//   - trim: { cols: [a, b], y: [y0, y1], color }: bricks of another colour in columns a..b, for the
+//     layers starting at plates y0 ≤ y < y1 (lintels, hoods, quoins, stripes).
+//   - reverse: lay this wall's bricks from its far end, to keep the sweep going one way round.
+// Running bond: no joint sits on a joint of the layer below. Where walls share a column (a corner, or a party wall
+// meeting a front), the walls take turns to own it, layer by layer, so they interlock; a column that
+// is an opening in either wall is left open. Bricks are 1x1 to 1x`maxBrick` (default 4; 6 or 8 for
+// long plain walls). Bands between storeys (a plinth, a cornice, a floor plate) go between calls.
+// Returns the parts added, one array per wall. Example (the house example's front wall):
+//   walls([{ x: 0, z: 0, len: 12, along: 'x', facing: '-z', color: 'white',
+//            openings: [{ at: 4, kind: 'door', y: 0, frame: 'white', door: 'red' }] }], { from: 0, to: 18 })
+const BRICK_LENGTHS = [1, 2, 3, 4, 6, 8];
+// Brick lengths for a run of columns a..b: the longest bricks whose joints don't land on a joint of
+// the layer below (`below`, a set of column boundaries), avoiding a 1x1 left at the end.
+function bondRun(a, b, below, maxBrick) {
+  const out = [], sizes = BRICK_LENGTHS.filter(n => n <= maxBrick).reverse();
+  let c = a;
+  while (c <= b) {
+    const r = b - c + 1, fits = sizes.filter(n => n <= r);
+    const ok = n => n === r || (!below.has(c + n) && r - n !== 1);
+    const n = fits.find(ok) ?? fits.find(n => n === r || r - n !== 1) ?? fits[0];
+    out.push(n); c += n;
+  }
+  return out;
+}
+function walls(list, { from, to, group = 'walls', maxBrick = 4 } = {}) {
+  if ((to - from) % BRICK) throw new Error(`walls: from ${from} to ${to} is not a whole number of bricks (3 plates each)`);
+  const cell = (w, c) => (w.along === 'x' ? [w.x + c, w.z] : [w.x, w.z + c]);
+  const key = (w, c) => cell(w, c).join(',');
+  const label = (w, i) => `wall ${i} (${w.along} from ${w.x}, ${w.z})`;
+  const ops = list.map((w, i) => (w.openings || []).flat().map(o => {
+    const size = { door: [4, 18], window: [2, 6], gap: [o.w, o.h] }[o.kind];
+    if (!size) throw new Error(`walls: ${label(w, i)} has an opening of unknown kind "${o.kind}" (door, window or gap)`);
+    const r = { ...o, w: o.w ?? size[0], h: o.h ?? size[1] };
+    if (o.kind === 'door' && (r.w !== 4 || r.h !== 18)) throw new Error(`walls: a door is 4 wide and 18 plates tall (${label(w, i)})`);
+    if (o.kind === 'window' && (r.w !== 2 || r.h % 6)) throw new Error(`walls: a window is 2 wide and 6, 12, 18… plates tall (${label(w, i)})`);
+    if (r.at < 0 || r.at + r.w > w.len) throw new Error(`walls: ${label(w, i)} is ${w.len} long; an opening at ${r.at}, ${r.w} wide, doesn't fit`);
+    return r;
+  }));
+  ops.forEach((os, i) => os.forEach((a, j) => os.slice(j + 1).forEach(b => {
+    if (a.at < b.at + b.w && b.at < a.at + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+      throw new Error(`walls: in ${label(list[i], i)}, the ${a.kind} at ${a.at} overlaps the ${b.kind} at ${b.at}`);
+  })));
+  const sharers = new Map();                                       // column → walls that include it
+  list.forEach((w, i) => { for (let c = 0; c < w.len; c++) { const k = key(w, c); if (!sharers.has(k)) sharers.set(k, []); sharers.get(k).push(i); } });
+  for (const s of sharers.values()) s.sort((a, b) => (list[a].along === 'x' ? 0 : 1) - (list[b].along === 'x' ? 0 : 1) || a - b);
+  const openAt = (i, c, y) => ops[i].some(o => c >= o.at && c < o.at + o.w && y >= o.y && y < o.y + o.h);
+  const out = list.map(() => []);
+  const joints = list.map(() => new Set());                       // each wall's joints in the layer below
+  for (let y = from; y < to; y += BRICK) {
+    list.forEach((w, i) => {
+      const pieces = [], below = joints[i];
+      joints[i] = new Set();
+      let run = null;
+      const flush = () => {
+        if (!run) return;
+        let c = run.a;
+        for (const n of bondRun(run.a, run.b, below, w.maxBrick ?? maxBrick)) { pieces.push({ c, n, color: run.color }); c += n; if (c <= run.b) joints[i].add(c); }
+        run = null;
+      };
+      for (let c = 0; c < w.len; c++) {
+        const s = sharers.get(key(w, c));
+        const [cx, cz] = cell(w, c);
+        const open = s.some(j => openAt(j, list[j].along === 'x' ? cx - list[j].x : cz - list[j].z, y));   // open in any wall here
+        const mine = s[Math.round(y / BRICK) % s.length] === i;
+        const o = ops[i].find(o => o.at === c && y >= o.y && y < o.y + o.h && (y - o.y) % (o.kind === 'window' ? 6 : o.h) === 0);
+        if (o && o.kind !== 'gap') { flush(); pieces.push({ c, open: o, y }); }
+        if (open || !mine) { flush(); continue; }
+        const t = (w.trim || []).find(t => c >= t.cols[0] && c <= t.cols[1] && y >= t.y[0] && y < t.y[1]);
+        const color = t ? t.color : w.color;
+        if (run && run.b === c - 1 && run.color === color) run.b = c; else { flush(); run = { a: c, b: c, color }; }
+      }
+      flush();
+      if (w.reverse) pieces.reverse();
+      for (const p of pieces) {
+        const [x, z] = cell(w, p.c);
+        if (p.open?.kind === 'door') out[i].push(door(x, z, L(p.y), w.facing, p.open.frame || 'white', p.open.door || 'red', group));
+        else if (p.open) out[i].push(windowFrame(x, z, L(p.y), w.facing, p.open.frame || 'white', group, p.open.glass));
+        else out[i].push(w.along === 'x' ? brick(x, z, p.n, 1, L(y), p.color, group) : brick(x, z, 1, p.n, L(y), p.color, group));
+      }
+    });
+  }
+  return out;
+}
+// ── Detail parts ──
+// Round parts, 1x1 or 2x2 (size = 1 or 2). x and z may be half studs (the checker allows .5): a 2x2
+// round tile or dish centred on the single stud at (sx, sz) goes at x = sx - 0.5, z = sz - 0.5, and so
+// does anything on a jumper plate's middle stud.
+const roundPlate = (x, z, yPlates, color, group, size = 1) => add({ kind: 'roundplate', x, z, w: size, d: size, y: yPlates, h: 1, color, group });
+const roundBrick = (x, z, layer, color, group, size = 1) => add({ kind: 'roundbrick', x, z, w: size, d: size, y: layerY(layer), h: BRICK, color, group });
+const roundTile = (x, z, yPlates, color, group, size = 1) => add({ kind: 'roundtile', x, z, w: size, d: size, y: yPlates, h: 1, color, group });
+const dish = (x, z, yPlates, color, group) => add({ kind: 'dish', x, z, w: 2, d: 2, y: yPlates, h: 1, color, group });
+// Antenna 3957a: a bar 4 bricks tall with a rounded top, 12 plates from its foot. The foot is a tube
+// that goes on one stud, as on a 1x1 round plate in 4912 and 4955. lampHead() puts a lamp on its tip.
+function antenna(x, z, yPlates, color, group) {
+  const p = add({ kind: 'antenna', x, z, w: 1, d: 1, y: yPlates, h: 12, color, group });
+  p.ldraw = [{ id: '3957a', x: x + 0.5, y: (yPlates + 1) * PLATE, z: z + 0.5, ry: 0 }];
+  return p;
+}
+// A street lamp's head on an antenna, exactly as in set 60054 (3179 has the same head on a bar): a
+// locking hinge arm 30552 whose axle hole takes the antenna's tip, a hinge plate 44302a in its fingers
+// tilted 20° up, a 1x4 tile on the plate and a 1x2 plate under the tile's far end as the light.
+// facing = the way the arm reaches (3.3 studs out from the antenna; the light hangs 22 plates up).
+// Each part goes on as in the real set: the arm down the antenna, the hinge plate onto the arm's finger
+// from the side, the tile onto the plate, the light up under the tile.
+function lampHead(ant, facing, color, lightColor, group) {
+  const q = DIRQ[facing];
+  if (q === undefined) throw new Error(`lampHead: facing must be '-z', '-x', '+z' or '+x', not "${facing}"`);
+  const e = ant.ldraw[0], o = { x: e.x, y: e.y, z: e.z };
+  const c = Math.round(Math.cos(-q * Math.PI / 2)), s = Math.round(Math.sin(-q * Math.PI / 2));
+  const R = [c, 0, s, 0, 1, 0, -s, 0, c];                      // the turn in LDraw's frame
+  const mv = v => [0, 1, 2].map(i => R[i * 3] * v[0] + R[i * 3 + 1] * v[1] + R[i * 3 + 2] * v[2]);
+  const mm = M => { const C = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C.push(R[i * 3] * M[j] + R[i * 3 + 1] * M[3 + j] + R[i * 3 + 2] * M[6 + j]); return C; };
+  const at = (id, t, M, col) => [ldrawAt(o, id, mv(t), mm(M), col)];
+  // grid boxes (for the animation and framing only): offsets toward `facing`, turned like the part
+  const box = (out0, out1) => {
+    const [ax, az] = rotXZ(0, -out0, q), [bx, bz] = rotXZ(0, -out1, q);
+    return { x: Math.floor(ant.x + 0.5 + Math.min(ax, bx)), z: Math.floor(ant.z + 0.5 + Math.min(az, bz)), w: Math.max(1, Math.round(Math.abs(bx - ax))), d: Math.max(1, Math.round(Math.abs(bz - az))) };
+  };
+  const y0 = ant.y, TILT = [0, 0, -1, 0.34202, 0.939693, 0, 0.939693, -0.34202, 0], TILT2 = [0, 0, 1, -0.34202, 0.939693, 0, -0.939693, -0.34202, 0];
+  let b = box(0, 1);
+  const arm = kitPart('hingearm', '1x1', ant.x, ant.z, 1, 1, y0 + 11, 2, color, group, at('30552', [0, -98, 0], [1, 0, 0, 0, 0, 1, 0, -1, 0], color));
+  b = box(0.5, 2.5);
+  const plate = kitPart('hingedual', '1x2', b.x, b.z, b.w, b.d, y0 + 14, 2, color, group, at('44302a', [0, -120.3666, -27.7707], TILT, color));
+  plate.dir = facing;
+  const [fx, fz] = rotXZ(0, -1, q);
+  plate.approach = [Math.round(fx) + 0, 0, Math.round(fz) + 0];   // clicks onto the arm's finger from the outside
+  b = box(1, 4);
+  const tile = kitPart('tile', '1x4', b.x, b.z, b.w, b.d, y0 + 16, 1, color, group, at('2431', [0, -134.7245, -43.8284], TILT2, color));
+  b = box(2.5, 4);
+  const light = kitPart('plate', '1x2', b.x, b.z, b.w, b.d, y0 + 15, 1, lightColor, group, at('3023', [0, -134, -65.3584], TILT2, lightColor));
+  return { arm, plate, tile, light };
+}
+// 1x2 plate with one stud in the middle (w x d = 1x2 or 2x1).
+const jumper = (x, z, w, d, yPlates, color, group) => add({ kind: 'jumper', x, z, w, d, y: yPlates, h: 1, color, group });
+// 2x2 45° corner slope, a brick tall. corner = the low corner, the way both slopes face: '-x-z', '-x+z',
+// '+x+z' or '+x-z'. Outer (3045): one stud on the opposite, high corner; it turns the corner of a run of
+// slopes, e.g. an awning or a hipped roof. inner = true (3046): an inside corner, 3 studs in an L.
+function cornerSlope(x, z, layer, corner, color, group, inner = false) {
+  const q = { '-x-z': 0, '-x+z': 1, '+x+z': 2, '+x-z': 3 }[corner];
+  if (q === undefined) throw new Error(`cornerSlope: corner must be '-x-z', '-x+z', '+x+z' or '+x-z', not "${corner}"`);
+  const kind = inner ? 'innercorner' : 'outercorner', y = layerY(layer);
+  const p = add({ kind, x, z, w: 2, d: 2, y, h: BRICK, corner, color, group });
+  p.ldraw = [{ id: CATALOG[kind]['2x2'], x: x + (corner[0] === '-' ? 1.5 : 0.5), y: (y + BRICK) * PLATE, z: z + (corner[2] === '-' ? 1.5 : 0.5), ry: q * Math.PI / 2 }];
+  return p;
+}
+const grille = (x, z, w, d, yPlates, color, group) => add({ kind: 'grille', x, z, w, d, y: yPlates, h: 1, color, group });
+// Cheese slope (31°, 2 plates tall, no studs): dir = the way it slopes down. 1 deep; 1 or 2 wide.
+const cheese = (x, z, w, d, yPlates, dir, color, group) => add({ kind: 'cheese', x, z, w, d, y: yPlates, h: 2, dir, color, group });
+// 1x2 brick with a grille on the face toward dir.
+const grilleBrick = (x, z, w, d, layer, dir, color, group) => add({ kind: 'grillebrick', x, z, w, d, y: layerY(layer), h: BRICK, dir, color, group });
+// 1x2 plate whose handle sticks out 0.8 stud toward dir, level with the plate: keep that space free.
+const handlePlate = (x, z, w, d, yPlates, dir, color, group) => add({ kind: 'handleplate', x, z, w, d, y: yPlates, h: 1, dir, color, group });
+// 2x2 corner plate: an L of 3 studs. corner = the cell where the L bends: '-x-z', '+x-z', '+x+z' or '-x+z'.
+function cornerPlate(x, z, yPlates, corner, color, group) {
+  const q = { '+x-z': 0, '-x-z': 1, '-x+z': 2, '+x+z': 3 }[corner];
+  if (q === undefined) throw new Error(`cornerPlate: corner must be '-x-z', '+x-z', '+x+z' or '-x+z', not "${corner}"`);
+  const p = add({ kind: 'cornerplate', x, z, w: 2, d: 2, y: yPlates, h: 1, corner, color, group });
+  p.ldraw = [{ id: '2420', x: x + (corner[0] === '+' ? 1.5 : 0.5), y: (yPlates + 1) * PLATE, z: z + (corner[2] === '+' ? 1.5 : 0.5), ry: q * Math.PI / 2 }];
+  return p;
+}
+
+// ── Studs on the side ──
+// A part with studs on a face carries `side`: the face's outward direction and its grid of studs,
+// numbered as you see them facing the studs: col 0 on the left, row 0 at the top. Positions are
+// measured from the LDraw files.
+//   sideBrick  30414: a 1x4 brick, 4 studs in one row, 0.5 stud below its top, on the face toward dir.
+//   bracket    44728: a 1x2 plate on top (yPlates) whose 2x2 plate hangs 4 plates below it, with
+//              2x2 studs facing dir, 0.2 stud outside the 1x2's footprint. Real sets hang it over
+//              the edge of what is below, so the cells under its face side must be free.
+function studFace(p, dir, out, cols, rows, below) {
+  const q = DIRQ[dir], [nx, nz] = rotXZ(0, -1, q), U = [nz, 0, -nx];  // U: to the right, facing the studs
+  const cx = p.x + p.w / 2, cz = p.z + p.d / 2, top = (p.y + p.h) * PLATE;
+  const g0 = [cx + nx * out - U[0] * (cols - 1) / 2, top - below, cz + nz * out - U[2] * (cols - 1) / 2];
+  p.side = { N: [nx, 0, nz], U, V: [0, -1, 0], g0, cols, rows };
+}
+function sideBrick(x, z, layer, dir, color, group) {
+  const side = dir === '+x' || dir === '-x';
+  const p = add({ kind: 'sidebrick', x, z, w: side ? 1 : 4, d: side ? 4 : 1, y: layerY(layer), h: BRICK, dir, color, group });
+  studFace(p, dir, 0.5, 4, 1, 0.5);
+  return p;
+}
+function bracket(x, z, yPlates, dir, color, group) {
+  const side = dir === '+x' || dir === '-x';
+  const p = add({ kind: 'bracket', x, z, w: side ? 1 : 2, d: side ? 2 : 1, y: yPlates - 4, h: 5, dir, color, group });
+  studFace(p, dir, 0.7, 2, 2, 0.5);
+  return p;
+}
+// onSide(host, col, row, make): put a part on the host's side studs. `make` builds the part with the
+// usual helper as if it lay flat on top studs: its footprint from (0, 0), bottom at plate 0, e.g.
+//   onSide(host, 0, 0, () => tile(0, 0, 2, 1, 0, 'ltgray', 'nose'))
+// That flat part is then stood up against the face, the way every mined set does it: its up turns to
+// face out, its x runs along the studs (left to right, facing them) and its z runs down the face, so
+// cell (0, 0) lands on stud (col, row). A slope's or cheese's dir follows the same turn ('-z' points
+// up the face). The part keeps its catalog size; its x/z/w/d/y/h become a whole-stud box around it,
+// used only for the drop animation and camera framing. It slides on along the studs.
+function onSide(host, col, row, make) {
+  const s = host.side;
+  if (!s) throw new Error('onSide: the host has no studs on its side (use sideBrick, bracket, …)');
+  const start = parts.length, p = make();
+  if (parts.length !== start + 1 || parts[start] !== p) throw new Error('onSide: make() must add exactly one part');
+  const R = [s.U[0], s.N[0], s.V[0], s.U[1], s.N[1], s.V[1], s.U[2], s.N[2], s.V[2]];   // columns: x→U, y→N, z→V
+  const stud = [0, 1, 2].map(a => s.g0[a] + col * s.U[a] + row * s.V[a]);
+  const S = [0, 1, 2].map(a => stud[a] - 0.5 * s.U[a] - 0.5 * s.V[a]);       // where flat (0, 0, 0) goes
+  turnPart(p, R, S);
+  p.onSide = host;
+  return p;
+}
+// ── Turning and moving a part built flat (onSide, clipOn, hinged): turnPart ──
+const mv3 = (M, v) => [0, 1, 2].map(r => M[3 * r] * v[0] + M[3 * r + 1] * v[1] + M[3 * r + 2] * v[2]);
+const mm3 = (A, B) => A.map((_, k) => [0, 1, 2].reduce((t, j) => t + A[3 * Math.floor(k / 3) + j] * B[3 * j + k % 3], 0));
+const add3 = (a, b) => a.map((v, k) => v + b[k]), sub3 = (a, b) => a.map((v, k) => v - b[k]), sc3 = (a, s) => a.map(v => v * s);
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len3 = a => Math.hypot(...a), unit3 = a => sc3(a, 1 / len3(a));
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const perp3 = (v, u) => sub3(v, sc3(u, dot3(v, u)));             // v without its part along unit u
+const cols3 = (a, b, c) => [a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2]];
+const transpose3 = M => [M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8]];
+function rot3(a, deg) {                                           // rotation by deg about unit axis a
+  const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), [x, y, z] = a, k = 1 - c;
+  return [c + x * x * k, x * y * k - z * s, x * z * k + y * s, y * x * k + z * s, c + y * y * k, y * z * k - x * s, z * x * k - y * s, z * y * k + x * s, c + z * z * k];
+}
+function entryRot(e) {                                            // an LDraw entry's turn in the page frame
+  if (e.m) return e.m;
+  const cy = Math.cos(e.ry || 0), sy = Math.sin(e.ry || 0), cx = Math.cos(e.rx || 0), sx = Math.sin(e.rx || 0);
+  return mm3([cy, 0, sy, 0, 1, 0, -sy, 0, cy], [1, 0, 0, 0, cx, -sx, 0, sx, cx]);
+}
+// Turn part p (built flat with its usual helper) by R and move it so its flat origin lands at S. Its
+// x/z/w/d/y/h become a whole-stud box around it, used only for the drop animation and camera framing.
+function turnPart(p, R, S) {
+  const flat = p.ldraw || gridPlacement(p);
+  p.size = partSizeKey(p);
+  p.flat ||= { w: p.w, d: p.d, h: p.h };                           // its size as built (faceSize)
+  p.turn = mm3(R, p.turn || [1, 0, 0, 0, 1, 0, 0, 0, 1]);          // flat → now (sticker)
+  p.ldraw = flat.map(e => {
+    const [wx, wy, wz] = mv3(R, [e.x, e.y, e.z]);
+    const { ry, rx, ...rest } = e;
+    return { ...rest, x: S[0] + wx, y: S[1] + wy, z: S[2] + wz, m: mm3(R, entryRot(e)) };
+  });
+  const c = [];                                                    // the flat box's corners, turned
+  for (const bx of [p.x, p.x + p.w]) for (const by of [p.y * PLATE, (p.y + p.h) * PLATE]) for (const bz of [p.z, p.z + p.d])
+    c.push(add3(S, mv3(R, [bx, by, bz])));
+  const lo = a => Math.min(...c.map(v => v[a])), hi = a => Math.max(...c.map(v => v[a]));
+  const r = v => Math.round(v * 1000) / 1000;                     // float noise, before floor/ceil
+  Object.assign(p, { x: Math.floor(r(lo(0))), z: Math.floor(r(lo(2))), y: Math.floor(r(lo(1) / PLATE)) });
+  Object.assign(p, { w: Math.ceil(r(hi(0))) - p.x, d: Math.ceil(r(hi(2))) - p.z, h: Math.ceil(r(hi(1) / PLATE)) - p.y });
+  return p;
+}
+// ── Bars, clips and hinges ──
+// Each part's bar, socket (a clip, or a hole a bar fits) and locking-hinge finger, in its own LDraw
+// frame (fetch-ldraw.mjs --measure lists them; the checker reads the same from the geometry).
+const LINKS = {
+  '30374': { bar: [[0, 0, 0], [0, 80, 0]] },                     // bar 4L
+  '3957a': { bar: [[0, -84, 0], [0, -4, 0]] },                   // antenna
+  '48336': { bar: [[14, 2, -20], [-14, 2, -20]] },               // the handle
+  '4085c': { socket: [[0, 0, -20], [0, 8, -20]], clip: true },
+  '6019': { socket: [[4, 2, -20], [-4, 2, -20]], clip: true },
+  '2555': { socket: [[0, -6, 4], [0, -6, -4]], clip: true },
+  '3062b': { socket: [[0, -4, 0], [0, 4, 0]] },                  // the hollow stud
+  '44301a': { hinge: [[30, 2, 0], [0, 0, 1]] },
+  '44302a': { hinge: [[30, 2, 0], [0, 0, 1]] },
+};
+// A part's links in the page frame (studs): { bar: [p0, p1], socket: [p0, p1], clip, hinge: { at, axis } }.
+function linksOf(p) {
+  const out = {};
+  for (const e of p.ldraw || gridPlacement(p)) {
+    const L = LINKS[e.id];
+    if (!L) continue;
+    const R = entryRot(e), o = [e.x, e.y, e.z], pt = v => add3(o, mv3(R, [-v[0] / 20, -v[1] / 20, v[2] / 20]));
+    const dir = v => unit3(mv3(R, [-v[0], -v[1], v[2]]));
+    if (L.bar) out.bar = L.bar.map(pt);
+    if (L.socket) { out.socket = L.socket.map(pt); out.clip = !!L.clip; }
+    if (L.hinge) out.hinge = { at: pt(L.hinge[0]), axis: dir(L.hinge[1]) };
+  }
+  return out;
+}
+const boxCentre = p => [p.x + p.w / 2, (p.y + p.h / 2) * PLATE, p.z + p.d / 2];
+const DIRV = { '-x': [-1, 0, 0], '+x': [1, 0, 0], '-z': [0, 0, -1], '+z': [0, 0, 1], up: [0, 1, 0], down: [0, -1, 0] };
+function madeOne(make, who) {
+  const start = parts.length, p = make();
+  if (parts.length !== start + 1 || parts[start] !== p) throw new Error(`${who}: make() must add exactly one part`);
+  return p;
+}
+// clipOn(host, make, opts): join a part to the host by a bar, the way real sets clip things on:
+//   - a clip part (vClip, hClip, clipTile) onto the host's bar or handle (handlePlate, a bar), or
+//   - a bar (bar()) into the host's clip or hollow stud (vClip, hClip, clipTile, a 1x1 round brick).
+// Build the new part flat with its usual helper at (0, 0) on plate 0, e.g.
+//   clipOn(handle, () => vClip(0, 0, 0, '-z', 'black', 'g'), { out: '-z' })
+//   clipOn(roundBrick(4, 4, 0, 'black', 'g'), () => bar(0, 0, 0, 'black', 'g'), { out: 'up' })
+// opts.at: studs along the bar from its first end, where the socket's middle goes (default: the
+//   middle of a host's bar; 0.2 into a new bar's end, so the bar's end sits in the socket).
+// opts.out: '-x', '+x', '-z', '+z', 'up' or 'down'. For a clip: the way its body points from the bar
+//   (default: away from the host). For a bar: the way it runs out of the socket (default: up if the
+//   socket is upright, else away from the host).
+// opts.flip: turn a clip over (the other of its two ways round the bar; by default the one with studs up).
+// A clip comes onto the bar from its body side; a bar goes into a clip from the clip's open side, and
+// into a hole along the hole.
+function clipOn(host, make, opts = {}) {
+  const H = linksOf(host), p = madeOne(make, 'clipOn'), P = linksOf(p);
+  const hostIn = boxCentre(host);
+  if (H.bar && P.socket) {                                         // a clip onto the host's bar
+    const u = unit3(sub3(H.bar[1], H.bar[0])), L = len3(sub3(H.bar[1], H.bar[0]));
+    const at = add3(H.bar[0], sc3(u, opts.at ?? L / 2));
+    const away = perp3(sub3(at, hostIn), u);
+    const out = unit3(perp3(opts.out ? DIRV[opts.out] : (len3(away) > 0.05 ? away : [0, 0, -1]), u));
+    const pu = unit3(sub3(P.socket[1], P.socket[0])), pm = sc3(add3(P.socket[0], P.socket[1]), 0.5);
+    const body = unit3(perp3(sub3(boxCentre(p), pm), pu)), F = transpose3(cols3(pu, body, cross3(pu, body)));
+    const turns = [1, -1].map(s => { const su = sc3(u, s); return mm3(cols3(su, out, cross3(su, out)), F); })
+      .sort((A, B) => mv3(B, [0, 1, 0])[1] - mv3(A, [0, 1, 0])[1]);   // studs up, or opts.flip for the other way
+    const R = turns[opts.flip ? 1 : 0];
+    turnPart(p, R, sub3(at, mv3(R, pm)));
+    p.approach = out.map(v => +v.toFixed(3) + 0);                  // comes from its body side
+  } else if (H.socket && P.bar) {                                  // a bar into the host's clip or hole
+    const u = unit3(sub3(H.socket[1], H.socket[0])), mid = sc3(add3(H.socket[0], H.socket[1]), 0.5);
+    let out = opts.out ? DIRV[opts.out] : Math.abs(u[1]) > 0.9 ? [0, 1, 0] : perp3(sub3(mid, hostIn), [0, 1, 0]);
+    if (Math.abs(dot3(unit3(out), u)) < 0.9) throw new Error(`clipOn: out "${opts.out}" is not along the socket`);
+    out = sc3(u, Math.sign(dot3(out, u)));
+    const pu = unit3(sub3(P.bar[1], P.bar[0])), at = add3(P.bar[0], sc3(pu, opts.at ?? 0.2));
+    const side = Math.abs(pu[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], ps = unit3(perp3(side, pu));
+    const ts = unit3(perp3(Math.abs(out[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], out));
+    const R = mm3(cols3(out, ts, cross3(out, ts)), transpose3(cols3(pu, ps, cross3(pu, ps))));
+    turnPart(p, R, sub3(mid, mv3(R, at)));
+    if (H.clip) p.approach = unit3(perp3(sub3(mid, hostIn), u)).map(v => +v.toFixed(3) + 0);   // in from the clip's open side
+  } else throw new Error('clipOn: one part needs a bar and the other a clip or hole (see LINKS)');
+  return p;
+}
+// hinged(host, make, angle): put a locking-hinge part on the host's hinge finger, turned `angle`
+// degrees from straight (0 = in line with the host, pointing away from it; positive tips it up).
+// Real pairs: hingeSingle and hingeDual (24 mined sets). Build the new part flat, e.g.
+//   hinged(hingeSingle(4, 4, 1, '-z', 'gray', 'g'), () => hingeDual(0, 0, 0, '+z', 'gray', 'g'), 45)
+// It clicks on level from beyond the finger.
+function hinged(host, make, angle = 0) {
+  const H = linksOf(host), p = madeOne(make, 'hinged'), P = linksOf(p);
+  if (!H.hinge || !P.hinge) throw new Error('hinged: both parts need a locking-hinge finger (hingeSingle, hingeDual)');
+  const a = H.hinge.axis, w0 = unit3(perp3(sub3(H.hinge.at, boxCentre(host)), a));   // straight on, away from the host
+  const pa = P.hinge.axis, pw = unit3(perp3(sub3(boxCentre(p), P.hinge.at), pa));
+  const F = cols3(pa, pw, cross3(pa, pw));
+  const pick = s => { const sa = sc3(a, s); return mm3(cols3(sa, w0, cross3(sa, w0)), transpose3(F)); };
+  const R0 = [pick(1), pick(-1)].sort((A, B) => mv3(B, [0, 1, 0])[1] - mv3(A, [0, 1, 0])[1])[0];   // studs up
+  const tip = cross3(w0, [0, 1, 0]), ax = len3(tip) > 0.1 ? unit3(tip) : a;  // the axis that tips w0 up
+  const R = mm3(rot3(ax, angle), R0);
+  turnPart(p, R, sub3(H.hinge.at, mv3(R, P.hinge.at)));
+  const w = mv3(rot3(ax, angle), w0), level = [w[0], 0, w[2]];      // clicks on level from beyond (or along w if it points up or down)
+  p.approach = (len3(level) > 0.3 ? unit3(level) : w).map(v => +v.toFixed(3) + 0);
+  return p;
+}
+const hingeSingle = (x, z, yPlates, dir, color, group) => { const s = dir === '+x' || dir === '-x'; return add({ kind: 'hingesingle', x, z, w: s ? 2 : 1, d: s ? 1 : 2, y: yPlates, h: 1, dir, color, group }); };
+const hingeDual = (x, z, yPlates, dir, color, group) => { const s = dir === '+x' || dir === '-x'; return add({ kind: 'hingedual', x, z, w: s ? 2 : 1, d: s ? 1 : 2, y: yPlates, h: 1, dir, color, group }); };
+const vClip = (x, z, yPlates, dir, color, group) => add({ kind: 'vclip', x, z, w: 1, d: 1, y: yPlates, h: 1, dir, color, group });
+const hClip = (x, z, yPlates, dir, color, group) => add({ kind: 'hclip', x, z, w: 1, d: 1, y: yPlates, h: 1, dir, color, group });
+const clipTile = (x, z, yPlates, dir, color, group) => add({ kind: 'cliptile', x, z, w: 1, d: 1, y: yPlates, h: 1, dir, color, group });
+const bar = (x, z, yPlates, color, group) => add({ kind: 'bar', x, z, w: 1, d: 1, y: yPlates, h: 10, color, group });
+// ── Stickers and prints ──
+// sticker(part, face, art, opts) puts a decoration on a flat face of a part, as real sets do with a
+// sticker sheet or a printed tile. Drawing only: the checker ignores it for fit and collisions.
+//   face: 'top' (tiles and round tiles only: studs would poke through), or a side: '-x', '+x', '-z',
+//     '+z'. Named as the part was built, before onSide / clipOn / hinged turned it; it turns with it.
+//   art: an SVG string (system fonts only, no links or images), or text: { text, color, bg, font,
+//     weight }. Text is fitted to the face; '\n' starts a new line. Colours are palette names or CSS.
+//   opts.printed: fill the face edge to edge (a print). By default it's a sticker, 1 LDU in from the
+//     edges. opts.up: '-x', '+x', '-z' or '+z', which way the art's top points on a level face.
+// The art's top points up on an upright face; on a level face it points away from the front (-z),
+// with the art's width along the long side. faceSize(part, face) gives the art's width and height in
+// LDU, for an SVG viewBox="0 0 W H" (art of another shape is centred, not stretched).
+//   onSide(sb, 0, 0, () => sticker(tile(0, 0, 8, 1, 0, 'white', 'roof'), 'top', { text: 'CAFÉ', color: 'dkred' }))
+const STICKER_FACES = { top: [0, 1, 0], '-x': [-1, 0, 0], '+x': [1, 0, 0], '-z': [0, 0, -1], '+z': [0, 0, 1] };
+function sticker(p, face, art, opts = {}) {
+  const F = STICKER_FACES[face];
+  const e = (p.ldraw || gridPlacement(p))[0];
+  // the face in the LDraw entry's own frame, so it stays on that face however the part is turned later
+  const local = F && e ? mv3(transpose3(entryRot(e)), mv3(p.turn || [1, 0, 0, 0, 1, 0, 0, 0, 1], F)).map(v => Math.round(v) + 0) : null;
+  (p.stickers ||= []).push({ face, local, art, printed: !!opts.printed, up: opts.up ? DIRV[opts.up] : null });
+  return p;
+}
+function faceSize(p, face, opts = {}) {
+  const { w, d, h } = p.flat || p, inset = opts.printed ? 0 : 2;
+  const [W, H] = face === 'top' ? [Math.max(w, d) * 20, Math.min(w, d) * 20] : face === '-z' || face === '+z' ? [w * 20, h * 8] : [d * 20, h * 8];
+  return [W - inset, H - inset];
+}
+// Ridge (double slope): its 2-stud run is whichever footprint side is 2; the ridge line runs along the other.
+const ridge = (x, z, w, d, layer, color, group) =>
+  add({ kind: 'ridge', x, z, w, d, y: layerY(layer), h: BRICK, dir: d === 2 ? '+z' : '+x', color, group });
+// Curved slope: dir = the direction it curves DOWN toward. Height is set by the run.
+// The recess under its high end is filled first with plates in its colour (as you would build it),
+// unless opts.fill === false because something you build already fills it.
+function curve(x, z, w, d, yPlates, dir, color, group, opts = {}) {
+  const sideways = dir === '+x' || dir === '-x';
+  const run = sideways ? w : d;
+  const p = { kind: 'curve', x, z, w, d, y: yPlates, h: curveHeight(run), dir, color, group };
+  const recess = CURVE_RECESS[CATALOG.curve[partSizeKey(p)]] || [];
+  recess.forEach((r, i) => {          // row i counted from the low end
+    if (!r) return;
+    const row = dir === '-z' ? [x, z + i, w, 1] : dir === '+z' ? [x, z + d - 1 - i, w, 1]
+              : dir === '-x' ? [x + i, z, 1, d] : [x + w - 1 - i, z, 1, d];
+    if (opts.fill !== false) for (let k = 0; k < r; k++) plate(row[0], row[1], row[2], row[3], yPlates + k, color, group);
+  });
+  return add(p);
+}
+// Windscreen 57783: 4 wide, 3 deep, 4 plates tall. dir = the way it faces (the car's front).
+function windscreen(x, z, yPlates, dir, color, group) {
+  const side = dir === '+x' || dir === '-x';
+  return add({ kind: 'windscreen', x, z, w: side ? 3 : 4, d: side ? 4 : 3, y: yPlates, h: 4, dir, color, group });
+}
+// Car roof 98281: 4 wide, 6 long, 2 plates tall, curved on every side. along = the long axis ('z' or 'x').
+function roof(x, z, yPlates, along, color, group) {
+  return add({ kind: 'roof', x, z, w: along === 'z' ? 4 : 6, d: along === 'z' ? 6 : 4, y: yPlates, h: 2, color, group });
+}
+
+// ── Vehicles ──
+// vehicle(name, () => { …parts… }) builds a free-standing vehicle in its own frame: heights inside
+// are whole plates as usual, and the whole vehicle is then lowered or raised until its tyres touch
+// the surface beneath them (real ride heights are not whole plates). Its first part is the anchor.
+// vehicle(name, build, { facing }): build a vehicle facing −z as usual, then turn the whole of it
+// about the middle of its body to face `facing` ('-z', '+x', '+z' or '-x'), e.g. a car parked along a
+// kerb that runs along x. The body's footprint stays centred where it was built.
+function vehicle(name, build, { facing = '-z' } = {}) {
+  const v = { name, parts: [], lift: 0 };
+  vehicles.push(v);
+  currentVehicle = v;
+  try { build(); } finally { currentVehicle = null; }
+  if (facing !== '-z') turnVehicle(v, facing);
+  return v;
+}
+function turnVehicle(v, facing) {
+  const deg = { '+x': -90, '+z': 180, '-x': 90 }[facing];
+  if (deg === undefined) throw new Error(`vehicle: facing must be '-z', '+x', '+z' or '-x', not "${facing}"`);
+  const R = rot3([0, 1, 0], deg).map(k => Math.round(k));
+  const body = v.parts.filter(p => p.kind !== 'wheel');
+  const lo = a => Math.min(...body.map(p => p[a])), hi = (a, w) => Math.max(...body.map(p => p[a] + p[w]));
+  const pivot = [(lo('x') + hi('x', 'w')) / 2, 0, (lo('z') + hi('z', 'd')) / 2];
+  const S = sub3(pivot, mv3(R, pivot));
+  for (const p of v.parts) {
+    if (p.kind === 'wheel') {
+      [p.cx, , p.cz] = add3(S, mv3(R, [p.cx, 0, p.cz]));
+      p.axle = mv3(R, [1, 0, 0]);                                   // the way its axle runs
+    }
+    if (p.approach) p.approach = mv3(R, p.approach);
+    turnPart(p, R, S);
+  }
+}
+
+// City chassis, copied from LEGO set 4436 Patrol Car (LDraw Official Model Repository). Use
+// cityChassis(); cityAxle() and mudguards() are its parts. Each axle fills a 4x4-stud region whose
+// min corner is (x, z), axle across x, car facing −z:
+//   plate 1     a 6157 wheel-holder plate, 2x2 in the middle of the region
+//   plate 2     a 2-wide spine over the holder; the holder's pin arms and the tyres fill the outer columns
+//   plates 3–5  two 50745 mudguards. Each is a 2x2 studded block on the middle two rows with an arch
+//               band outside it along all 4 rows; the band's legs reach down to the bottom of plate 1.
+// The tyres (6014a rim, 87697 tyre) go on last and stick out 1 stud past each side, so a 4-wide car is
+// 6 wide at the wheels.
+const CITY = { r: 1.25, half: 0.7, rim: 2.0, tyre: 2.3, axleDrop: 0.25 };   // from the LDraw geometry
+function cityAxle(x, z, y, holderColor = 'black', group) {
+  const h = add({ kind: 'wheelholder', size: 'city', x: x + 1, z: z + 1, w: 2, d: 2, y, h: 1, color: holderColor, group });
+  h.anchor = true;                                            // hovers until the deck joins the axles
+  h.region = { x, z, y };
+  h.ldraw = [{ id: '6157', x: x + 2, y: (y + 2) * PLATE, z: z + 2, ry: Math.PI }];
+  return h;
+}
+function mudguards(holder, color, group) {
+  const { x, z, y } = holder.region;
+  for (const side of [-1, 1]) {
+    const m = add({ kind: 'mudguard', size: 'city', holder, side, x: side < 0 ? x : x + 2, z: z + 1, w: 2, d: 2, y: y + 2, h: 3, color, group });
+    m.ldraw = [{ id: '50745', x: x + 2 + side, y: (y + 5) * PLATE, z: z + 2, ry: -side * Math.PI / 2 }];
+  }
+}
+// The whole chassis of a 4-wide car facing −z, rows z … z+len−1. axles = the first row of each 4-row
+// axle region. Needs at least 1 row before the first axle, 1 after the last, and 2 between axles.
+// Returns the axles, for wheels() at the end of the build. Builds plates 1–5:
+//   plates 1–2  solid 4 wide outside the axle regions (4436 uses a 2-plate car base), so the car's
+//               underside is flush with the bottom of the arch legs.
+//   plates 3–5  the mudguards. In each arch's two open end rows: a black 2x1 brick inside, and on each
+//               side a 2x1 inverted slope (3665a) in the body colour whose cut-away thin end sits over
+//               the tyre (4436 does the same with a 6x1 double inverted slope, 52501). Its full end
+//               takes the outer cell of the row just outside the arch.
+// Left for you at plates 3–5: the rest of the rows outside the arches (lights, bumpers, the core
+// between the axles). Then build the body from plate 6, where the chassis is flush.
+function cityChassis(x, z, len, axleRows, color, group = 'chassis', chassisColor = 'black') {
+  const inAxle = r => axleRows.some(a => r >= a && r < a + 4);
+  const split = (n, sizes) => { const out = []; let o = 0; while (o < n) { const k = sizes.find(s => s <= n - o); out.push([o, k]); o += k; } return out; };
+  const holders = axleRows.map(a => cityAxle(x, a, 1, chassisColor, group));
+  const first = axleRows[0], span = axleRows[axleRows.length - 1] + 4 - first;
+  const n = [16, 12, 10, 8, 6, 4, 3, 2].find(k => k >= span && k <= len);   // longest that fits, so it reaches the ends
+  if (!n) throw new Error(`cityChassis: no 2-wide plate covers both axles within a ${len}-long car`);
+  const s0 = Math.min(Math.max(first - Math.floor((n - span) / 2), z), z + len - n);
+  const runs = [];                                                          // rows outside the axle regions
+  for (let r = z; r < z + len;) { if (inAxle(r)) { r++; continue; } let e = r; while (e < z + len && !inAxle(e)) e++; runs.push([r, e - r]); r = e; }
+  // Plate 1 goes down before the spine above it (dropping it after would pass through the spine).
+  // Like the holders, these bottom-layer plates are anchors: they hover until the spine joins them.
+  for (const [r0, k] of runs) for (const [o, m] of split(k, [12, 10, 8, 6, 4, 2, 1])) plate(x, r0 + o, 4, m, 1, chassisColor, group).anchor = true;
+  plate(x + 1, s0, 2, n, 2, chassisColor, group);                          // spine joining the holders
+  for (const [r0, k] of runs) for (let r = r0; r < r0 + k;) {               // plate 2 around the spine
+    const spine = r >= s0 && r < s0 + n;
+    let e = r; while (e < r0 + k && (e >= s0 && e < s0 + n) === spine) e++;
+    for (const [o, m] of split(e - r, spine ? [12, 10, 8, 6, 4, 3, 2, 1] : [12, 10, 8, 6, 4, 2, 1])) {   // no 3x4 plate
+      if (spine) { plate(x, r + o, 1, m, 2, chassisColor, group); plate(x + 3, r + o, 1, m, 2, chassisColor, group); }
+      else plate(x, r + o, 4, m, 2, chassisColor, group);
+    }
+    r = e;
+  }
+  for (const h of holders) {
+    const a = h.region.z;
+    mudguards(h, color, group);
+    for (const row of [a, a + 3]) brick(x + 1, row, 2, 1, L(3), 'black', group);
+    for (const col of [x, x + 3]) {
+      invslope(col, a - 1, 1, 2, L(3), '+z', color, group);
+      invslope(col, a + 3, 1, 2, L(3), '-z', color, group);
+    }
+  }
+  return holders;
+}
+// Place an LDraw part the way an official model does: t (LDU) and M (row-major 3x3) are its position
+// and rotation in that model's own LDraw frame (−y up), relative to `o` (scene units). This keeps the
+// exact joints of a real set, including sideways ones that quarter turns can't express.
+function ldrawAt(o, id, t, M, color) {
+  const f = [-1, -1, 1];
+  return { id, x: o.x - t[0] / 20, y: o.y - t[1] / 20, z: o.z + t[2] / 20, m: M.map((v, k) => v * f[Math.floor(k / 3)] * f[k % 3]), color };
+}
+const kitPart = (kind, size, x, z, w, d, y, h, color, group, ldraw) => add({ kind, size, x, z, w, d, y, h, color, group, ldraw });
+// The real City car base, built as in sets 4200, 4436, 60001 and 60017 (the layout every one of
+// them shares; LDraw Official Model Repository). A 4-wide car facing −z on rows z … z+11, with a
+// curved bumper hanging 0.8 stud past each end, so 13.6 long overall. Wheelbase 8.
+//   plates 1–2   car base 52036 on two 6157 wheel holders (axles in rows z … z+3 and z+8 … z+11)
+//   plates 3–5   mudguards 50745 on the arch rows; on each side a 6x1 double inverted slope 52501
+//                (rows z+3 … z+8) whose cut-away ends cover both inner arch ends, with a 1x4 plate in
+//                its open centre; a bracket 52038 on each end row (rows z and z+11), whose front studs
+//                carry a grille or tile and a cheese slope light in each corner, and the bumper below.
+// Flush at plate 6 over rows z … z+2 and z+9 … z+11 (the hood and the tail) and on the outer columns.
+// The middle two columns of rows z+3 … z+8 stay open: base top at plate 3, and in rows z+4 … z+7 a
+// footwell down to plate 1. 60017 puts a 2x4 plate in the well and the steering wheel on it:
+//   plate(x + 1, z + 4, 2, 4, 1, …); steering(x + 1, z + 4, 2, '-z', …)
+// opts: chassis (base, brackets: 'black'), front/rear: { lights, face } (face = grille or tile colour),
+// bumper (default the body colour). Returns the two axles for wheels() at the end of the build.
+function cityCarBase(x, z, color, opts = {}, group = 'chassis') {
+  const ch = opts.chassis || 'black', bumper = opts.bumper || color;
+  const front = { lights: 'transclear', face: 'ltgray', ...(opts.front || {}) };
+  const rear = { lights: 'transred', face: ch, ...(opts.rear || {}) };
+  const o = { x: x + 2, y: 3 * PLATE, z: z + 6 };       // the base's origin: its top centre
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1], Y180 = [-1, 0, 0, 0, 1, 0, 0, 0, -1];
+  const axles = [cityAxle(x, z, 1, ch, group), cityAxle(x, z + 8, 1, ch, group)];
+  kitPart('carbase', '4x12', x, z, 4, 12, 1, 2, ch, group, [ldrawAt(o, '52036', [0, 0, 0], [0, 0, -1, 0, 1, 0, 1, 0, 0], ch)]);
+  for (const a of axles) mudguards(a, color, group);
+  for (const s of [1, -1]) {                         // LDraw x = −scene x: s = 1 is the left side (column x)
+    const col = s > 0 ? x : x + 3;
+    kitPart('dblinvslope', '1x6', col, z + 3, 1, 6, 3, 3, color, group, [ldrawAt(o, '52501', [30 * s, -24, 0], I, color)]);
+    plate(col, z + 4, 1, 4, 4, color, group);          // in its open centre, on the studs inside it
+  }
+  kitPart('carbracket', '2x4', x, z, 4, 1, 3, 3, ch, group, [ldrawAt(o, '52038', [0, -24, -110], I, ch)]);
+  kitPart('carbracket', '2x4', x, z + 11, 4, 1, 3, 3, ch, group, [ldrawAt(o, '52038', [0, -24, 110], Y180, ch)]);
+  // The nose and tail parts sit on the bracket's side studs, so they slide in along the car (the
+  // checker works that out from the studs), not down through the bracket. The bumper goes first.
+  // nose: bumper below, grille in the middle, a light in each corner (60017's front)
+  kitPart('bumper', '1x4', x, z - 1, 4, 1, 1, 2, bumper, group, [ldrawAt(o, '93273', [0, 6, -120], [0, 0, 1, 1, 0, 0, 0, 1, 0], bumper)]);
+  kitPart(front.kind || 'grille', '1x2', x + 1, z - 1, 2, 1, 3, 3, front.face, group, [ldrawAt(o, front.kind === 'tile' ? '3069b' : '2412b', [0, -14, -128], [1, 0, 0, 0, 0, -1, 0, 1, 0], front.face)]);
+  kitPart('cheese', '1x1', x + 3, z - 1, 1, 1, 3, 3, front.lights, group, [ldrawAt(o, '54200', [-30, -14, -112], [0, 0, 1, 1, 0, 0, 0, 1, 0], front.lights)]).dir = '-z';
+  kitPart('cheese', '1x1', x, z - 1, 1, 1, 3, 3, front.lights, group, [ldrawAt(o, '54200', [30, -14, -112], [0, 0, -1, -1, 0, 0, 0, 1, 0], front.lights)]).dir = '-z';
+  // tail: bumper below, tile in the middle, a light in each corner (60017's rear)
+  kitPart('bumper', '1x4', x, z + 12, 4, 1, 1, 2, bumper, group, [ldrawAt(o, '93273', [0, 6, 120], [0, 0, -1, 1, 0, 0, 0, -1, 0], bumper)]);
+  kitPart(rear.kind || 'tile', '1x2', x + 1, z + 12, 2, 1, 3, 3, rear.face, group, [ldrawAt(o, rear.kind === 'grille' ? '2412b' : '3069b', [0, -14, 128], [-1, 0, 0, 0, 0, -1, 0, -1, 0], rear.face)]);
+  for (const s of [1, -1]) kitPart('cheese', '1x1', s > 0 ? x : x + 3, z + 12, 1, 1, 3, 3, rear.lights, group, [ldrawAt(o, '54200', [30 * s, -14, 112], [-1, 0, 0, 0, 0, -1, 0, -1, 0], rear.lights)]).dir = '+z';
+  return axles;
+}
+function wheels(holder, rimColor = 'ltgray', group) {
+  const { x, z, y } = holder.region;
+  const cy = (y + 2) * PLATE - CITY.axleDrop;
+  for (const side of [-1, 1]) {
+    const cx = x + 2 + side * CITY.tyre, cz = z + 2;
+    add({ kind: 'wheel', size: 'city', holder, side, cx, cy, cz, r: CITY.r, half: CITY.half, color: 'black', hub: rimColor, group,
+          x: cx - CITY.half, z: cz - CITY.r, w: 2 * CITY.half, d: 2 * CITY.r, y: (cy - CITY.r) / PLATE, h: 2 * CITY.r / PLATE,
+          ldraw: [{ id: '6014a', x: x + 2 + side * CITY.rim, y: cy, z: cz, ry: -side * Math.PI / 2, color: rimColor },
+                  { id: '87697', x: cx, y: cy, z: cz, ry: -side * Math.PI / 2, color: 'black' }] });
+  }
+}
+
+// ═════ MODEL:START ═════
+// A small City hatchback on the real City car base (as in sets 4200, 4436, 60001, 60017):
+// 4 wide, 12 long plus bumpers, wheelbase 8.
+const C = 'red';
+vehicle('car', () => {
+  // Plates 1–5: car base, holders, mudguards, side infill, nose and tail with lights (cityCarBase).
+  const [front, rear] = cityCarBase(0, 0, C, { front: { lights: 'transclear', face: 'ltgray' } });
+
+  // Interior: a plate in the footwell and the steering wheel on it, as in 60017.
+  plate(1, 4, 2, 4, 1, 'black', 'interior'); steering(1, 4, 2, '-z', 'black', 'interior');
+
+  // Plates 5–7, flush at plate 8 as in 60017: doors in the side slopes' open centres (on the 1x4
+  // plates inside them), the curved hood straight on the mudguards and bracket, two plates across the
+  // dashboard row and the rear-seat row, and the tail.
+  brick(0, 4, 1, 4, L(5), C, 'body'); brick(3, 4, 1, 4, L(5), C, 'body');
+  for (let x = 0; x < 4; x++) curve(x, 0, 1, 3, 6, '-z', C, 'body');
+  for (const row of [3, 8]) { plate(0, row, 4, 1, 6, C, 'body'); plate(0, row, 4, 1, 7, C, 'body'); }
+  plate(0, 9, 4, 2, 6, C, 'body'); plate(0, 11, 4, 1, 6, C, 'body');
+  plate(0, 9, 4, 2, 7, C, 'body'); plate(0, 11, 4, 1, 7, C, 'body');
+
+  // Plates 8–13: windscreen, side windows, C-pillars, rear window, boot lid, roof.
+  windscreen(0, 3, 8, '-z', 'glass', 'cabin');
+  brick(0, 6, 1, 3, L(8), 'glass', 'cabin'); brick(3, 6, 1, 3, L(8), 'glass', 'cabin');
+  brick(0, 9, 1, 2, L(8), C, 'cabin'); brick(3, 9, 1, 2, L(8), C, 'cabin'); brick(1, 10, 2, 1, L(8), 'glass', 'cabin');
+  tile(0, 11, 4, 1, 8, C, 'cabin');
+  plate(0, 6, 4, 4, 11, C, 'cabin'); plate(0, 10, 4, 1, 11, C, 'cabin');
+  roof(0, 5, 12, 'z', 'white', 'cabin');
+
+  // Wheels last, as in the real instructions.
+  wheels(front, 'ltgray', 'wheels'); wheels(rear, 'ltgray', 'wheels');
+});
+const BASE = { kind: 'baseplate', x: -6, z: -2, w: 16, d: 16, color: 'ltgray' };
+// ═════ MODEL:END ═════
+
+// Settle each vehicle on whatever is under its tyres: stud tops of the baseplate or plates, or tiles.
+const STUD_H = 0.2;                         // 4 LDU
+const SMOOTH_TOP = ['tile', 'ridge', 'curve', 'roof', 'windscreen', 'slope', 'grille', 'cheese', 'roundtile'];
+function surfaceUnder(px, pz) {
+  let s = px >= BASE.x && px <= BASE.x + BASE.w && pz >= BASE.z && pz <= BASE.z + BASE.d ? STUD_H : -Infinity;
+  for (const q of parts) if (!q.vehicle && q.kind !== 'wheel' && px >= q.x && px <= q.x + q.w && pz >= q.z && pz <= q.z + q.d)
+    s = Math.max(s, (q.y + q.h) * PLATE + (SMOOTH_TOP.includes(q.kind) ? 0 : STUD_H));
+  return s;
+}
+for (const v of vehicles) {
+  const ws = v.parts.filter(p => p.kind === 'wheel');
+  if (ws.length) v.lift = Math.max(...ws.map(w => surfaceUnder(w.cx, w.cz) - (w.cy - w.r)));
+  for (const p of v.parts) p.lift = v.lift;
+}
+function partBox(p) {        // [x0, x1, y0, y1, z0, z1] in units, after lift
+  const L = p.lift || 0;
+  if (p.kind === 'wheel') {
+    const [ax, az] = Math.abs((p.axle || [1, 0, 0])[2]) > 0.5 ? [p.r, p.half] : [p.half, p.r];   // half-widths along x and z
+    return [p.cx - ax, p.cx + ax, p.cy - p.r + L, p.cy + p.r + L, p.cz - az, p.cz + az];
+  }
+  return [p.x, p.x + p.w, p.y * PLATE + L, (p.y + p.h) * PLATE + L, p.z, p.z + p.d];
+}
+const partErrors = [BASE, ...parts].map((p, i) => [i, validatePart(p)]).filter(([, e]) => e);
+for (const p of [BASE, ...parts]) {
+  if (validatePart(p)) { p.ldraw = []; continue; }
+  if (p.ldraw) { for (const e of p.ldraw) e.y += p.lift || 0; continue; }
+  p.ldraw = gridPlacement(p);
+}
+for (const [i, e] of partErrors) console.error(`Part ${i}: ${e}`, i === 0 ? BASE : parts[i - 1]);
+// ═════ CHECKABLE:END ═════
+
+// ───────────────────────── LDraw geometry ─────────────────────────
+const LIB = new Map();                    // part number → [{ geometry, slots }, …] (several for assembled parts)
+const EDGES = new Map();                  // part number → [geometry, …]: its LDraw edge lines (type 2)
+async function loadParts() {
+  const text = document.getElementById('ldraw-parts')?.textContent.trim();
+  if (!text) return;
+  const loader = new LDrawLoader();
+  loader.smoothNormals = true;
+  const root = await Promise.race([
+    new Promise(res => loader.parse(text, res)),
+    new Promise(res => setTimeout(() => res(null), 20000)),
+  ]);
+  if (!root) { console.error('LDraw parts failed to load'); return; }
+  const toScene = new THREE.Matrix4().makeRotationZ(Math.PI).multiply(new THREE.Matrix4().makeScale(1 / 20, 1 / 20, 1 / 20));
+  root.updateMatrixWorld(true);
+  for (const g of root.children) {
+    // Most parts load as one mesh. Shortcuts (parts assembled from other parts, e.g. the steering
+    // wheel 3829c01) load as nested groups, so collect every mesh with its offset inside the part.
+    const inv = g.matrixWorld.clone().invert(), pieces = [], edges = [];
+    g.traverse(mesh => {
+      if (!mesh.isMesh && !mesh.isLineSegments) return;
+      const geometry = mesh.geometry.clone().applyMatrix4(inv.clone().multiply(mesh.matrixWorld)).applyMatrix4(toScene);
+      if (mesh.isLineSegments) { edges.push(geometry); return; }
+      geometry.computeBoundingSphere();
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      // Slots coloured "16" take the model's colour; any other slot keeps the colour the part file sets.
+      const slots = mats.map(m => (m.userData.code === '16' ? null : { hex: '#' + m.color.getHexString(), transparent: m.transparent }));
+      pieces.push({ geometry, slots });
+    });
+    const id = g.name.replace(/\.dat$/i, '').toLowerCase();
+    if (pieces.length) LIB.set(id, pieces);
+    if (edges.length) EDGES.set(id, edges);
+  }
+}
+await loadParts();
+const missingParts = new Set();
+// ── Stickers (sticker() in the model) ──
+// A sticker is a thin textured quad just off the part's face, inside the part's own group so it turns,
+// drops in and shrinks for SEAM with it. The face comes from the part's LDraw bounding box; a side face
+// stops at the body's top (LDraw y = 0), below the studs.
+const STICKER_PX = 128;                      // texture pixels per stud
+function stickerMesh(p, s, lib) {
+  const B = new THREE.Box3();
+  for (const { geometry } of lib) { geometry.computeBoundingBox(); B.union(geometry.boundingBox); }
+  const lo = B.min.toArray(), hi = B.max.toArray();
+  const n = s.local, k = n.findIndex(v => v !== 0), sign = n[k];
+  if (k !== 1) hi[1] = Math.min(hi[1], 0);
+  const e0 = p.ldraw[0];
+  const R = new THREE.Matrix4();              // the entry's turn, to choose which way is up
+  if (e0.m) { const r = e0.m; R.set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1); }
+  else R.makeRotationFromEuler(new THREE.Euler(e0.rx || 0, e0.ry || 0, 0, 'YXZ'));
+  const axis = a => new THREE.Vector3(...[0, 1, 2].map(i => (i === a ? 1 : 0)));
+  const world = v => v.clone().applyMatrix4(R);
+  const inPlane = [0, 1, 2].filter(a => a !== k), size = a => hi[a] - lo[a];
+  const wn = world(axis(k).multiplyScalar(sign)), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0);
+  let ua, us;                                 // the local axis (and sign) the art's top points along
+  const best = (target) => { const d = inPlane.map(a => world(axis(a)).dot(target)); const i = Math.abs(d[0]) >= Math.abs(d[1]) ? 0 : 1; return [inPlane[i], Math.sign(d[i]) || 1]; };
+  if (s.up) [ua, us] = best(new THREE.Vector3(...s.up));
+  else if (Math.abs(wn.y) < 0.7) [ua, us] = best(Y);
+  else {
+    ua = size(inPlane[0]) < size(inPlane[1]) - 1e-6 ? inPlane[0] : size(inPlane[1]) < size(inPlane[0]) - 1e-6 ? inPlane[1] : best(Z)[0];
+    const wu = world(axis(ua)), dz = wu.dot(Z);
+    us = Math.abs(dz) > 0.3 ? Math.sign(dz) : Math.sign(wu.dot(X)) || 1;
+  }
+  const u = axis(ua).multiplyScalar(us), nn = axis(k).multiplyScalar(sign), r = new THREE.Vector3().crossVectors(u, nn);
+  const ra = [0, 1, 2].find(a => r.getComponent(a) !== 0);
+  const inset = s.printed ? 0 : 1 / 20;
+  const W = size(ra) - 2 * inset, H = size(ua) - 2 * inset;
+  const centre = new THREE.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+  centre.setComponent(k, (sign > 0 ? hi[k] : lo[k]) + sign * 0.05 / 20);
+  // the art, on a canvas
+  const cw = Math.min(2048, Math.ceil(W * STICKER_PX)), ch = Math.min(2048, Math.ceil(H * STICKER_PX));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext('2d'), tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  if (p.kind === 'roundtile') { ctx.beginPath(); ctx.ellipse(cw / 2, ch / 2, cw / 2, ch / 2, 0, 0, 2 * Math.PI); ctx.clip(); }
+  const css = c => COLORS[c]?.hex || c;
+  if (typeof s.art === 'string') {
+    const svg = s.art.replace(/<svg\b([^>]*)>/, (_, attrs) => `<svg${attrs.replace(/\s(width|height)="[^"]*"/g, '')}${/xmlns=/.test(attrs) ? '' : ' xmlns="http://www.w3.org/2000/svg"'} width="${cw}" height="${ch}">`);
+    const img = new Image();
+    img.onload = () => { ctx.drawImage(img, 0, 0, cw, ch); tex.needsUpdate = true; };
+    img.onerror = () => console.warn(`Sticker art on ${p.kind} did not load: is it valid SVG?`);
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  } else {
+    const a = s.art, lines = String(a.text).split('\n');
+    if (a.bg) { ctx.fillStyle = css(a.bg); ctx.fillRect(0, 0, cw, ch); }
+    const font = sz => `${a.weight || 'bold'} ${sz}px ${a.font || '"Helvetica Neue", Helvetica, Arial, sans-serif'}`;
+    let sz = ch * 0.78 / lines.length;
+    ctx.font = font(sz);
+    const widest = Math.max(...lines.map(l => ctx.measureText(l).width));
+    if (widest > cw * 0.9) sz *= cw * 0.9 / widest;
+    ctx.font = font(sz);
+    ctx.fillStyle = css(a.color || 'black');
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    lines.forEach((l, i) => ctx.fillText(l, cw / 2, ch / 2 + (i - (lines.length - 1) / 2) * sz * 1.1));
+    tex.needsUpdate = true;
+  }
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex, transparent: true, roughness: s.printed ? 0.42 : 0.25, metalness: 0,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
+  quad.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(r, u, nn));
+  quad.position.copy(centre);
+  quad.receiveShadow = true;
+  return quad;
+}
+function partMesh(p, e, shell = false) {
+  const lib = LIB.get(e.id);
+  let m;
+  if (lib) {
+    m = new THREE.Group();
+    const name = e.color || p.color;
+    for (const { geometry, slots } of lib) {
+      if (shell) {                           // see shellMaterial; transparent parts have no dark inside
+        const cols = slots.map(s => (s ? s : { hex: COLORS[name]?.hex || '#888888', transparent: COLORS[name]?.transparent }));
+        const mats = cols.map(c => (c.transparent ? null : shellMaterial(c.hex)));
+        if (mats.every(x => !x)) continue;
+        m.add(new THREE.Mesh(geometry, mats.length === 1 ? mats[0] : mats.map(x => x || new THREE.MeshBasicMaterial({ visible: false }))));
+        continue;
+      }
+      const mats = slots.map(s => (s ? fixedMaterial(s) : getMaterial(name)));
+      const piece = new THREE.Mesh(geometry, mats.length === 1 ? mats[0] : mats);
+      piece.castShadow = piece.receiveShadow = true;
+      m.add(piece);
+    }
+    for (const geometry of shell ? [] : EDGES.get(e.id) || []) {
+      const lines = new THREE.LineSegments(geometry, edgeMaterial(name, COLORS[name]?.hex || '#888888'));
+      lines.visible = EDGE_LINES;
+      lines.userData.edge = true;
+      m.add(lines);
+    }
+    if (!shell && p.stickers && e === p.ldraw[0]) for (const s of p.stickers) m.add(stickerMesh(p, s, lib));
+    m.position.set(e.x, e.y, e.z);
+    if (e.m) {                           // a full rotation, copied from an official model (ldrawAt)
+      const r = e.m;
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1));
+    } else {
+      m.rotation.order = 'YXZ';          // turn about y last, so rx tips a part onto its side first (lenses)
+      m.rotation.set(e.rx || 0, e.ry, 0);
+    }
+  } else {   // not packed yet: show the part's box so the page still works
+    missingParts.add(e.id);
+    const [x0, x1, y0, y1, z0, z1] = partBox(p);
+    m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 - 0.02, y1 - y0 - 0.02, z1 - z0 - 0.02), getMaterial(e.color || p.color));
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  }
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
+
+// ───────────────────────── Scene ─────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+// Light rig is fixed to the world (not the camera): soft sky fill + one key light
+// above and to the front-right of the model.
+scene.add(new THREE.HemisphereLight('#ffffff', '#b9c4cf', 0.7));
+const key = new THREE.DirectionalLight('#fff6ea', 1.5);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.02;
+Object.assign(key.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 80 });
+scene.add(key, key.target);
+
+for (const e of BASE.ldraw) { const m = partMesh({ ...BASE, y: -0.5, h: 0.5, color: BASE.color || 'grass' }, e); m.traverse(o => { o.castShadow = false; }); scene.add(m); }
+
+const catcher = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.12 }));
+catcher.rotation.x = -Math.PI / 2;
+catcher.position.y = -0.202;               // just under the baseplate (half a plate thick)
+catcher.receiveShadow = true;
+scene.add(catcher);
+
+// Frame the camera on the finished model.
+const bounds = new THREE.Box3(
+  new THREE.Vector3(BASE.x, -0.2, BASE.z),
+  new THREE.Vector3(BASE.x + BASE.w, 0, BASE.z + BASE.d));
+for (const p of parts) { const b = partBox(p); bounds.expandByPoint(new THREE.Vector3(b[1], b[3], b[5])); }
+const center = bounds.getCenter(new THREE.Vector3());
+const size = bounds.getSize(new THREE.Vector3()).length();
+center.y = Math.min(center.y, bounds.max.y * 0.35);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 500);
+camera.position.copy(center).add(new THREE.Vector3(-0.75, 0.62, -1).normalize().multiplyScalar(size * 1.35));
+key.position.copy(center).add(new THREE.Vector3(12, 24, -10));
+key.target.position.copy(center);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(center);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.5;
+controls.maxPolarAngle = Math.PI * 0.48;
+// Once the viewer grabs the model, leave it where they put it.
+controls.addEventListener('start', () => setSpin(false));
+
+// One group per part, its LDraw meshes at their final positions; the animation moves the group.
+// Inside it, `inner` is drawn SEAM smaller about the part's centre (the whole part as one, so a tyre
+// stays on its rim and a door in its frame).
+const _c = new THREE.Vector3(), _s = new THREE.Vector3();
+function applySeam(p) {
+  p.seamBox.getCenter(_c); p.seamBox.getSize(_s);
+  const k = v => (v > SEAM * 4 ? (v - SEAM) / v : 1);
+  const [kx, ky, kz] = [k(_s.x), k(_s.y), k(_s.z)];
+  p.inner.scale.set(kx, ky, kz);
+  p.inner.position.set(_c.x * (1 - kx), _c.y * (1 - ky), _c.z * (1 - kz));
+}
+for (const p of parts) {
+  const obj = new THREE.Group(), inner = new THREE.Group();
+  for (const e of p.ldraw) inner.add(partMesh(p, e));
+  const shell = new THREE.Group();
+  for (const e of p.ldraw) if (LIB.has(e.id)) shell.add(partMesh(p, e, true));
+  shell.visible = SEAM > 0;
+  obj.add(inner, shell);
+  p.shell = shell;
+  p.inner = inner;
+  p.seamBox = new THREE.Box3().setFromObject(inner);
+  applySeam(p);
+  obj.visible = false;
+  p.mesh = obj;
+  scene.add(obj);
+}
+if (missingParts.size) console.warn(`Parts not packed into this page (run scripts/check-model.mjs): ${[...missingParts].join(', ')}`);
+
+// ───────────────────────── Animation ─────────────────────────
+const STAGGER = 0.08;     // seconds between brick starts
+const GROUP_GAP = 0.4;    // extra pause when moving to a new section (walls → roof → garden)
+const DROP = 0.5;         // seconds per brick placement
+const LIFT = 5;           // units a part starts from its final position: straight above, or along p.approach
+const WHEEL_SLIDE = 3;    // units outside its final position a wheel starts from (slides along the axle)
+// Pieces are rigid: no squash/stretch or scaling, ever (round 1 feedback).
+// Parts on side studs slide in along them: the checker works out which from the studs and writes it into
+// the page (#ldraw-approach). A part's own .approach wins. n guards against a page edited since checking.
+{
+  const el = document.getElementById('ldraw-approach'), data = el ? JSON.parse(el.textContent) : null;
+  if (data && data.n === parts.length) for (const [i, a] of Object.entries(data.approach)) parts[i].approach ??= a;
+}
+
+let tStart = 0;
+parts.forEach((p, i) => {
+  if (i > 0) tStart += STAGGER + (p.group !== parts[i - 1].group ? GROUP_GAP : 0);
+  p.start = tStart;
+});
+const TOTAL = tStart + DROP;
+
+function pose(p, t) {
+  const local = (t - p.start) / DROP;
+  const m = p.mesh;
+  if (local <= 0) { m.visible = false; return false; }
+  m.visible = true;
+  const q = Math.min(local, 1);
+  const ease = 1 - Math.pow(1 - q, 3);               // easeOutCubic: decelerates into place
+  if (p.kind === 'wheel') m.position.set(...(p.axle || [1, 0, 0]).map(a => a * WHEEL_SLIDE * (1 - ease) * p.side));   // slides onto its pin
+  else m.position.set(...pathOffset(p.approach || [0, 1, 0], 1 - ease, LIFT));   // drops in, or comes down and slides on
+  return local >= 1;
+}
+
+const ui = {
+  play: document.getElementById('play'),
+  restart: document.getElementById('restart'),
+  scrub: document.getElementById('scrub'),
+  speed: document.getElementById('speed'),
+  count: document.getElementById('count'),
+  spin: document.getElementById('spin'),
+};
+let t = 0, playing = true, speed = 1, scrubbing = false;
+
+function setSpin(v) {
+  controls.autoRotate = v;
+  ui.spin.textContent = v ? 'Stop spin' : 'Spin';
+}
+ui.spin.onclick = () => setSpin(!controls.autoRotate);
+
+function apply() {
+  let placed = 0;
+  for (const p of parts) if (pose(p, t)) placed++;
+  ui.count.textContent = `${placed} / ${parts.length} parts` +
+    (partErrors.length ? ` · ${partErrors.length} invalid (see console)` : '') +
+    (missingParts.size ? ' · parts not packed' : '');
+  if (!scrubbing) ui.scrub.value = Math.round((t / TOTAL) * 1000);
+}
+function setPlaying(v) {
+  playing = v;
+  ui.play.textContent = v ? 'Pause' : (t >= TOTAL ? 'Replay' : 'Play');
+}
+ui.play.onclick = () => { if (t >= TOTAL) t = 0; setPlaying(!playing); };
+ui.restart.onclick = () => { t = 0; setPlaying(true); };
+ui.speed.onchange = () => { speed = parseFloat(ui.speed.value); };
+ui.scrub.addEventListener('pointerdown', () => { scrubbing = true; });
+ui.scrub.addEventListener('pointerup', () => { scrubbing = false; });
+ui.scrub.addEventListener('input', () => { t = (ui.scrub.value / 1000) * TOTAL; setPlaying(false); apply(); });
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); ui.play.click(); }
+  if (e.key === 'r' || e.key === 'R') ui.restart.click();
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// Hook for automated checks: seek the timeline and set an exact view.
+// preset(name) frames the model itself (not the whole baseplate) from a standard review angle.
+// Groups listed in an optional model-level `const SCENERY = ['track', ...]` are left out of the framing.
+const sceneryGroups = typeof SCENERY !== 'undefined' ? SCENERY : [];
+const modelBounds = new THREE.Box3();
+for (const p of parts.filter(q => !sceneryGroups.includes(q.group))) {
+  const b = partBox(p);
+  modelBounds.expandByPoint(new THREE.Vector3(b[0], b[2], b[4]));
+  modelBounds.expandByPoint(new THREE.Vector3(b[1], b[3], b[5]));
+}
+const REVIEW_PRESETS = { front34: [-35, 25], front: [0, 8], side: [90, 8], rear34: [145, 25], top: [-20, 65] };
+window.brickScene = {
+  parts, partErrors, TOTAL, presets: Object.keys(REVIEW_PRESETS), missingParts: [...missingParts],
+  setSeam(ldu) { SEAM = ldu / 20; for (const p of parts) { applySeam(p); p.shell.visible = SEAM > 0; } },
+  setShell(on) { for (const p of parts) p.shell.visible = !!on; },
+  setEdges(on) { EDGE_LINES = !!on; scene.traverse(o => { if (o.userData.edge) o.visible = EDGE_LINES; }); },
+  seek(sec) { t = Math.max(0, Math.min(TOTAL, sec)); setPlaying(false); apply(); },
+  hideUI(hide = true) {
+    for (const el of document.querySelectorAll('.hud, .bar, .credit')) el.style.display = hide ? 'none' : '';
+    document.body.style.cursor = hide ? 'none' : '';
+  },
+  preset(name) {
+    const [az, el] = REVIEW_PRESETS[name];
+    setSpin(false);
+    const c = modelBounds.getCenter(new THREE.Vector3());
+    const r = modelBounds.getSize(new THREE.Vector3()).length() * 1.5 / Math.min(1, camera.aspect);
+    const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
+    camera.position.set(c.x + r * Math.cos(e) * Math.sin(a), c.y + r * Math.sin(e), c.z - r * Math.cos(e) * Math.cos(a));
+    controls.target.copy(c);
+    controls.update();
+  },
+  // target: [x, z] in studs (model coordinates) or [x, y, z] (y in plates), to look closely at one spot
+  view(azimuthDeg, elevationDeg, distScale = 1, target = null) {
+    setSpin(false);
+    const c = target ? new THREE.Vector3(target[0], target.length > 2 ? target[1] * PLATE : 0, target[target.length - 1]) : center;
+    const r = size * 1.35 * distScale, a = THREE.MathUtils.degToRad(azimuthDeg), e = THREE.MathUtils.degToRad(elevationDeg);
+    camera.position.set(c.x + r * Math.cos(e) * Math.sin(a), c.y + r * Math.sin(e), c.z - r * Math.cos(e) * Math.cos(a));
+    controls.target.copy(c);
+    controls.update();
+  },
+};
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (playing) {
+    t += dt * speed;
+    if (t >= TOTAL) { t = TOTAL; setPlaying(false); }
+  }
+  apply();
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+<!-- LDRAW-PARTS:START (written by scripts/check-model.mjs; do not edit) -->
+<script type="text/plain" id="ldraw-parts"></script>
+<!-- LDRAW-PARTS:END -->
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.1.0 (2026-12-03)
+First release as a plugin (`bricks`, skill `build-animation`, run as `/bricks:build-animation`), extracted from its development repo.
+- Builds a self-contained Three.js page that animates a model assembling from real LDraw parts.
+- A checker that tests every part's real geometry: collisions, stud and bar/clip/hinge connections, build paths, rare parts.
+- Building from a photo: a spec step, palette matching (`nearest-color.mjs`), and a review against the photo's viewpoint.
+- Helpers for walls, doors and windows, slopes, curves, side studs, clips and hinges, stickers, street lamps, and City cars, which can be turned with `vehicle(…, { facing })`.
+- Parts not shipped are downloaded to `~/.cache/brick-build-animation/ldraw` (or `$BRICKS_LDRAW_CACHE`), never into the install.

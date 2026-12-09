@@ -1,0 +1,10 @@
+{
+  "name": "bricks",
+  "version": "0.1.0",
+  "description": "Brick build animations from real LDraw parts: describe a model or give a photo, and Claude builds a self-contained Three.js page where each real part drops into place.",
+  "author": { "name": "Andrew Taylor" },
+  "homepage": "https://github.com/a-taylor/brick-build-animation",
+  "repository": "https://github.com/a-taylor/brick-build-animation",
+  "license": "MIT",
+  "keywords": ["lego", "ldraw", "three.js", "animation", "skill"]
+}

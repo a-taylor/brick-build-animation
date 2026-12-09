@@ -1,0 +1,14 @@
+{
+  "name": "brick-build-animation",
+  "description": "Brick build animations from real LDraw parts, for Claude Code.",
+  "owner": {
+    "name": "Andrew Taylor"
+  },
+  "plugins": [
+    {
+      "name": "bricks",
+      "source": "./plugins/bricks",
+      "description": "Brick build animations from real LDraw parts: a self-contained Three.js page where each part drops into place."
+    }
+  ]
+}
