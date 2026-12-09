@@ -173,5 +173,6 @@ Real sets finish surfaces that should look smooth with tiles: car hoods, decks a
 - Tile sizes are limited (no 3x3, no tiles longer than 8). Cover large areas with several tiles, staggering the seams like the bricks below.
 
 ## Building shapes that have no single part
+First check that no real element exists: ladders, steering wheels, antennas, flags and tools are single parts in real sets. If one does, add it ("Adding a part") instead of building it.
 - 3x3 block: a 3x3 plate, then three 1x3 bricks side by side.
 - Rounded or tapering forms (tree canopies): step layers inward, e.g. a "plus" of one 1x3 brick plus two 1x1 bricks.

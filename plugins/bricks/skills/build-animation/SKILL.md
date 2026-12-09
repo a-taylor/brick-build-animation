@@ -112,7 +112,7 @@ This skill's directory is `${CLAUDE_SKILL_DIR}`; the references write it as `<sk
 
 ## Hard rules
 
-- **Real parts, real geometry.** Every part is an official element drawn from its LDraw file. Never invent a part, a size, or a shape. A 3×3 *brick* doesn't exist (a 3×3 *plate* does). If a shape needs a part the catalog lacks, compose it from real parts, or add the real part by following "Adding a part" in the parts catalog.
+- **Real parts, real geometry.** Every part is an official element drawn from its LDraw file. Never invent a part, a size, or a shape. A 3×3 *brick* doesn't exist (a 3×3 *plate* does). If the object is a real element in sets (a ladder, steering wheel, antenna, flag, tool), find it and add it by following "Adding a part" in the parts catalog. Build a shape from several parts only when no single real element exists.
 - **Techniques come from real sets.** How special parts join (wheels, holders, mudguards) is copied from official set models, not guessed (the City axle is from set 4436). The models themselves are new designs.
 - **Keep the LDraw credit.** The page shows "Part geometry: LDraw Parts Library, CC BY 4.0"; don't remove it.
 - **Finish smooth surfaces with tiles.** Hoods, roofs, decks, floors and paths that are smooth on the real object get tiles, not exposed studs (see "Studs or tiles?" in the parts catalog). A model covered in studs looks unfinished.

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1 (2026-12-09)
+- When a model needs an object that real sets make as a single part (a ladder, steering wheel, antenna, flag, tool), the skill now adds that part instead of building the shape from several parts.
+
 ## 0.1.0 (2026-12-03)
 First release as a plugin (`bricks`, skill `build-animation`, run as `/bricks:build-animation`), extracted from its development repo.
 - Builds a self-contained Three.js page that animates a model assembling from real LDraw parts.
