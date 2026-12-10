@@ -28,6 +28,9 @@ Sizes are `short x long` for bricks, plates and tiles. For slopes, ridges, curve
 | cheese, 31° | 1x1 54200, 2x1 85984, 2 plates tall | `cheese(x, z, w, d, y, dir, color)`, `dir` = the way it slopes down; 1 deep. No studs. Lights, trim, noses. |
 | grillebrick | 1x2 2877 | `grilleBrick(x, z, w, d, layer, dir, color)`: a brick with a grille on the face toward `dir`. |
 | handleplate | 1x2 48336 | `handlePlate(x, z, w, d, y, dir, color)`: the handle sticks out 0.8 stud toward `dir`, level with the plate, so it must overhang open space (on the ground it hits the baseplate's studs). |
+| handletile | 1x2 2432 | `handleTile(x, z, y, dir, color)`: a tile with a bar handle standing 3 plates above it (4 plates in all), leaning toward `dir`. Drawers, hatches, suitcases; its bar takes clips. Nothing attaches on top. The footprint follows `dir`. |
+| doorrail | 1x2 32028 | `doorRail(x, z, y, dir, color)`: a plate with a rail along its long side toward `dir`, for sliding doors and shutters. The rail sticks out 0.45 stud at plate height, so put it on an edge with that side facing open space. The footprint follows `dir`. |
+| curvedbrick | 1x2 6091 | `curvedBrick(x, z, y, dir, color)`: a 1x2 brick 4 plates tall at its high end, its top curving down along its length toward `dir`. Fenders, fronts of cars and trains. No studs on top. The footprint follows `dir`. |
 | cornerplate | 2x2 2420: L of 3 studs | `cornerPlate(x, z, y, corner, color)`, `corner` = the cell where the L bends (`'-x-z'`, `'+x-z'`, `'+x+z'`, `'-x+z'`). |
 | sidebrick | 1x4 30414: brick with 4 studs on one face | `sideBrick(x, z, layer, dir, color)`: studs face `dir`, in one row 0.5 stud below the top. Put parts on them with `onSide`. |
 | bracket | 1x2 44728: 1x2 – 2x2 down | `bracket(x, z, y, dir, color)`: a 1x2 plate on top at plate `y`, with a 2x2 plate hanging 4 plates below it, studs facing `dir`, 0.2 stud outside the footprint. Put parts on them with `onSide`. |

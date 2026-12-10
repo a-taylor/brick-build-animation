@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-10)
+- New parts, shipped with the plugin: tile with handle 2432 (`handleTile`), door rail plate 32028 (`doorRail`) and curved-top brick 6091 (`curvedBrick`). Each is in 36–43 of the 147 mined sets. Their helpers work out the footprint from `dir`.
+- The "most-used parts not in the catalog yet" list in `references/real-sets.md` was out of date: 15 of its 16 parts were already in the catalog. It is rebuilt from `assets/part-usage.json`.
+
 ## 0.1.1 (2026-12-09)
 - When a model needs an object that real sets make as a single part (a ladder, steering wheel, antenna, flag, tool), the skill now adds that part instead of building the shape from several parts.
 

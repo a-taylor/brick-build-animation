@@ -19,7 +19,7 @@ In Claude Code:
 /plugin install bricks@brick-build-animation
 ```
 
-To pin a release, add `#v0.1.1` to the marketplace. Then ask for something like "a LEGO build animation of a red fire station", or attach a photo. You can also run the skill directly with `/bricks:build-animation`.
+To pin a release, add `#v0.1.2` to the marketplace. Then ask for something like "a LEGO build animation of a red fire station", or attach a photo. You can also run the skill directly with `/bricks:build-animation`.
 
 ## Requirements
 

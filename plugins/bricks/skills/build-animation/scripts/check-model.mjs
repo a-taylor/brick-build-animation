@@ -88,7 +88,7 @@ parts.forEach((p, i) => {
   if (COLORS && p.kind === 'door' && !COLORS[p.door]) errors.push(`${label(p, i)}: unknown door color "${p.door}"`);
   if (COLORS && p.kind === 'window' && !COLORS[p.glass]) errors.push(`${label(p, i)}: unknown glass color "${p.glass}"`);
   if (COLORS && p.kind === 'wheel' && !COLORS[p.hub]) errors.push(`${label(p, i)}: unknown rim color "${p.hub}"`);
-  if (['slope', 'invslope', 'curve', 'windscreen', 'headlight', 'steering', 'door', 'window', 'cheese', 'grillebrick', 'handleplate', 'sidebrick', 'bracket', 'vclip', 'hclip', 'cliptile', 'hingesingle', 'hingedual'].includes(p.kind) && !DIRS.includes(p.dir)) errors.push(`${label(p, i)}: bad dir "${p.dir}"`);
+  if (['slope', 'invslope', 'curve', 'windscreen', 'headlight', 'steering', 'door', 'window', 'cheese', 'grillebrick', 'handleplate', 'handletile', 'doorrail', 'curvedbrick', 'sidebrick', 'bracket', 'vclip', 'hclip', 'cliptile', 'hingesingle', 'hingedual'].includes(p.kind) && !DIRS.includes(p.dir)) errors.push(`${label(p, i)}: bad dir "${p.dir}"`);
   if (p.kind === 'wheel' && !p.vehicle) errors.push(`${label(p, i)}: wheels must be built inside vehicle(name, () => { … })`);
   for (const s of p.stickers || []) {
     const bad = m => errors.push(`${label(p, i)}: sticker on '${s.face}': ${m}`);

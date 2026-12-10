@@ -72,24 +72,30 @@ Nine houses and cabins (31009, 31063, 31153, 4954, 4956, 4996, 5766, 5771, 5891)
 - Size: Small Cottage 31009 is 16 × 22 studs and 46 plates tall to the chimney top; the large houses (4954, 4956, 5891) fill a 32 × 32 baseplate.
 
 ## Most-used parts not in the catalog yet
-These are the next parts to add, in order of how many of the 141 sets use them:
+The next parts to add, in order of how many of the 147 mined sets use them (from `assets/part-usage.json`; `mine-omr.mjs usage` rebuilds it). Parts the catalog already has, under any kind, are left out. Rebuild this table when you add parts.
 
-| Sets | Part | What it is |
+| Sets | Part | What it is (LDraw title) |
 |---|---|---|
-| 117 | 6141 | 1x1 round plate (now used as the headlight lens) |
-| 105 | 2412b | 1x2 grille tile |
-| 103 | 54200 | 1x1 cheese slope (31°) |
-| 66 | 48336 | 1x2 plate with handle |
-| 53 | 44728 | 1x2–2x2 bracket |
-| 49 | 3062b | 1x1 round brick |
-| 48 | 30414 | 1x4 brick with side studs |
-| 42 | 3794a | 1x2 jumper plate |
-| 41 | 2420 | 2x2 corner plate |
-| 40 | 85984 | 1x2 cheese slope |
-| 36 | 6091 | 2x1 brick with curved top |
-| 34 | 2877 | 1x2 brick with grille |
+| 37 | 2540 | Plate 1 x 2 with Handle (the catalog's `handleplate` is the type 2 version, 48336) |
+| 37 | 61409 | Slope Brick 18 2 x 1 x 0.667 Grille. LDraw marks this number obsolete: look up its current number on library.ldraw.org before adding it |
+| 35 | 4488 | Plate 2 x 2 with 1 Wheel Pin |
+| 34, 33 | 43723a, 43722a | Wing 2 x 3 Left, Right |
+| 33 | 2654a | Dish 2 x 2 with Rim |
+| 32 | 60478 | Plate 1 x 2 with Handle on End |
+| 32 | 4081b | Plate 1 x 1 with Clip Light Type 2 |
+| 30 | 4286 | Slope Brick 33 3 x 1 |
+| 30 | 2436a | Bracket 1 x 2 - 1 x 4 with Square Corners |
+| 29 | 4589 | Cone 1 x 1 |
+| 28 | 6231 | Panel 1 x 1 x 1 Corner with Rounded Corners |
+| 26 | 30413 | Panel 1 x 4 x 1 with Rounded Corners |
+| 26 | 52031 | Slope Brick 45 4 x 6 x 0.667 Double Curved |
+| 26 | 92280 | Plate 1 x 2 with Single Clip on Top |
+| 26 | 41770a | Wing 2 x 4 Left |
+| 25 | 4865a | Panel 1 x 2 x 1 with Square Corners |
+| 24 | 3821, 3822 | Door 1 x 3 x 1 Right, Left |
+| 24 | 4176 | Windscreen 2 x 6 x 2 |
 
-For City cars, add also 52036 (car base), 52038 (bracket nose), 93273 (curved bumper) and 52501 (6x1 double inverted slope).
+Technic parts are as common (pins 2780, 43093, 3673 and 4274; bricks with holes 3700, 32000 and 6541) but sit mostly inside mechanisms. Add them only for a model that needs them.
 
 ## Caveats
 - OMR files are made by hand and sometimes misplace parts by 1–2 LDU (6633 mounts its side plates 2 LDU off-centre). A joint seen in only one set may be a mistake.

@@ -208,6 +208,9 @@ const CATALOG = {
   grille: { '1x2': '2412b' },            // 1x2 grille tile
   grillebrick: { '1x2': '2877' },        // 1x2 brick with a grille on one face
   handleplate: { '1x2': '48336' },       // 1x2 plate with a bar handle sticking out of one side
+  handletile: { '1x2': '2432' },         // 1x2 tile with a tall bar handle on top, 4 plates in all (40 mined sets)
+  doorrail: { '1x2': '32028' },          // 1x2 plate with a rail along one long side: sliding doors, shutters (43 mined sets)
+  curvedbrick: { '1x2': '6091' },        // 1x2 brick 4 plates tall, its top curving down to one end: fenders, noses (36 mined sets)
   // Studs on the side ("SNOT"): onSide() puts plates, tiles and slopes on them.
   sidebrick: { '1x4': '30414' },         // 1x4 brick with 4 studs on one face
   bracket: { '1x2': '44728' },           // 1x2 plate on top, a 2x2 plate hanging down with its studs facing out
@@ -236,7 +239,7 @@ const CURVE_RECESS = { '11477': [0, 1], '15068': [0, 1], '88930': [0, 0], '50950
 
 function partSizeKey(p) {
   if (p.size) return p.size;          // wheels, holders, mudguards and the car-base kit name their size
-  if (['slope', 'invslope', 'ridge', 'curve', 'windscreen', 'cheese'].includes(p.kind)) {
+  if (['slope', 'invslope', 'ridge', 'curve', 'windscreen', 'cheese', 'curvedbrick'].includes(p.kind)) {
     const sideways = p.dir === '+x' || p.dir === '-x';
     return `${sideways ? p.d : p.w}x${sideways ? p.w : p.d}`;
   }
@@ -260,9 +263,10 @@ function rotXZ(x, z, q) {      // same convention as THREE's rotation.y = qÂ·90Â
 function gridPlacement(p) {
   const id = CATALOG[p.kind][partSizeKey(p)];
   let q = p.w >= p.d ? 0 : 1, cz = 0, drop = 0;  // bricks, plates, tiles: LDraw puts the long side along x
-  if (p.kind === 'slope' || p.kind === 'invslope') { q = DIRQ[p.dir]; cz = -0.5; }   // origin on the back (full) row
+  if (p.kind === 'slope' || p.kind === 'invslope' || p.kind === 'curvedbrick') { q = DIRQ[p.dir]; cz = -0.5; }   // origin on the back (full) row
   else if (p.kind === 'curve') { q = DIRQ[p.dir]; if (BOTTOM_ORIGIN.includes(id)) drop = p.h * PLATE; }
-  else if (['windscreen', 'grillebrick', 'handleplate', 'sidebrick', 'bracket', 'vclip', 'hclip'].includes(p.kind)) q = DIRQ[p.dir];
+  else if (['windscreen', 'grillebrick', 'handleplate', 'doorrail', 'sidebrick', 'bracket', 'vclip', 'hclip'].includes(p.kind)) q = DIRQ[p.dir];
+  else if (p.kind === 'handletile') q = (DIRQ[p.dir] + 2) & 3;   // the handle leans toward LDraw +z; origin on top of the handle
   else if (p.kind === 'cliptile') q = DIRQ[p.dir] & 1;
   else if (p.kind === 'hingedual' || p.kind === 'hingesingle') q = (DIRQ[p.dir] + 3) & 3;   // the finger is on LDraw +x
   else if (p.kind === 'cheese') { q = DIRQ[p.dir]; drop = p.h * PLATE; }         // origin on its bottom face
@@ -529,6 +533,20 @@ const cheese = (x, z, w, d, yPlates, dir, color, group) => add({ kind: 'cheese',
 const grilleBrick = (x, z, w, d, layer, dir, color, group) => add({ kind: 'grillebrick', x, z, w, d, y: layerY(layer), h: BRICK, dir, color, group });
 // 1x2 plate whose handle sticks out 0.8 stud toward dir, level with the plate: keep that space free.
 const handlePlate = (x, z, w, d, yPlates, dir, color, group) => add({ kind: 'handleplate', x, z, w, d, y: yPlates, h: 1, dir, color, group });
+// handleTile, doorRail and curvedBrick work out their footprint from dir.
+const alongX = dir => dir === '+x' || dir === '-x';
+// 1x2 tile with a bar handle standing 3 plates above it (4 plates in all), leaning toward dir (across the
+// tile): drawers, hatches, suitcases, and a bar for clips. Nothing attaches on top.
+const handleTile = (x, z, yPlates, dir, color, group) =>
+  add({ kind: 'handletile', x, z, w: alongX(dir) ? 1 : 2, d: alongX(dir) ? 2 : 1, y: yPlates, h: 4, dir, color, group });
+// 1x2 plate with a rail along its long side toward dir: the track for sliding doors and shutters. The rail
+// sticks out 0.45 stud at plate height, so that side must face open space (an edge), not more studs.
+const doorRail = (x, z, yPlates, dir, color, group) =>
+  add({ kind: 'doorrail', x, z, w: alongX(dir) ? 1 : 2, d: alongX(dir) ? 2 : 1, y: yPlates, h: 1, dir, color, group });
+// 1x2 brick with a curved top, 4 plates tall at its high end and curving down along its length toward
+// dir: fenders, the fronts of cars and trains, rounded tops. No studs on top.
+const curvedBrick = (x, z, yPlates, dir, color, group) =>
+  add({ kind: 'curvedbrick', x, z, w: alongX(dir) ? 2 : 1, d: alongX(dir) ? 1 : 2, y: yPlates, h: 4, dir, color, group });
 // 2x2 corner plate: an L of 3 studs. corner = the cell where the L bends: '-x-z', '+x-z', '+x+z' or '-x+z'.
 function cornerPlate(x, z, yPlates, corner, color, group) {
   const q = { '+x-z': 0, '-x-z': 1, '-x+z': 2, '+x+z': 3 }[corner];
@@ -965,7 +983,7 @@ const BASE = { kind: 'baseplate', x: -6, z: -7, w: 16, d: 16, color: 'grass' };
 
 // Settle each vehicle on whatever is under its tyres: stud tops of the baseplate or plates, or tiles.
 const STUD_H = 0.2;                         // 4 LDU
-const SMOOTH_TOP = ['tile', 'ridge', 'curve', 'roof', 'windscreen', 'slope', 'grille', 'cheese', 'roundtile'];
+const SMOOTH_TOP = ['tile', 'ridge', 'curve', 'roof', 'windscreen', 'slope', 'grille', 'cheese', 'roundtile', 'handletile', 'curvedbrick'];
 function surfaceUnder(px, pz) {
   let s = px >= BASE.x && px <= BASE.x + BASE.w && pz >= BASE.z && pz <= BASE.z + BASE.d ? STUD_H : -Infinity;
   for (const q of parts) if (!q.vehicle && q.kind !== 'wheel' && px >= q.x && px <= q.x + q.w && pz >= q.z && pz <= q.z + q.d)
